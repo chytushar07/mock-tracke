@@ -30,11 +30,11 @@ Website: **https://chytushar07.github.io/mock-tracke/**
 4. In the browser's download settings, turn **"Ask where to save each file"** off.
 
 ## Use
-1. **Take a mock as usual.** Recording starts by itself when a question appears, and each section is saved when you submit it.
+1. **Take a mock as usual.** While Mock Tracker is on (▶ Start), recording starts by itself when a question appears, and a small label in the bottom-left corner shows it. Press **⏸ Pause** (in the toolbar popup or on that label) to stop: it saves what you did and records nothing until you press Start again.
 2. **Open the solutions page.** Correct answers are captured automatically.
 3. **Open the website**, choose your `MockTracker` folder (it's remembered), and click **Write report**. For Claude features, add an Anthropic API key under *Claude access*, or press **Copy prompt** and paste it into claude.ai.
 
-Not recording on some site? Press **Alt+Shift+M**, or use **Save page outline** in the popup and then **Report on GitHub** from the website's Health panel. Site fixes reach every install automatically within a day.
+Alt+Shift+M switches between Pause and Start. Not recorded properly on some site? Use **More → This page isn't recorded properly** in the popup and then **Report on GitHub** from the website's Health panel. Site fixes reach every install automatically within a day.
 
 Want something changed? Use **Ask for a change** at the bottom of the website. Write what you want, optionally record your screen, and it becomes a GitHub issue that the daily Claude job picks up.
 

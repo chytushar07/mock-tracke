@@ -9,7 +9,9 @@
   const logError = (where, e) => { const m = `${where}: ${e?.message || e}`; const t = Date.now(); if (t - (errSeen.get(m) || 0) < 60000) return; errSeen.set(m, t); send({ type: 'log', level: 'error', kind: 'content', host, msg: m.slice(0, 300) }); };
 
   // config (site adapters etc.) is data refreshed daily by the service worker; bundled copy as fallback
-  const cfg = (await Promise.race([send({ type: 'config' }), new Promise((r) => setTimeout(() => r(null), 1500))]))?.config || self.MT_BUNDLED_CONFIG || { adapters: [] };
+  const boot = await Promise.race([send({ type: 'config' }), new Promise((r) => setTimeout(() => r(null), 1500))]);
+  const cfg = boot?.config || self.MT_BUNDLED_CONFIG || { adapters: [] };
+  let paused = !!boot?.paused; // the owner's on/off switch: while paused nothing starts anywhere
   // sites that are never mock tests (chat apps, docs, mail, code hosting, video): do nothing at all there
   const IGNORE = [/(^|\.)claude\.ai$/, /(^|\.)anthropic\.com$/, /(^|\.)chatgpt\.com$/, /(^|\.)openai\.com$/, /(^|\.)gemini\.google\.com$/, /(^|\.)docs\.google\.com$/, /(^|\.)mail\.google\.com$/, /(^|\.)github\.com$/, /(^|\.)github\.io$/, /(^|\.)youtube\.com$/, /(^|\.)whatsapp\.com$/, /(^|\.)notion\.so$/, /(^|\.)reddit\.com$/, /(^|\.)outlook\.(live|office)\.com$/];
   const ignoredByConfig = (cfg.ignoreHosts || []).some((h) => { try { return new RegExp(h, 'i').test(host); } catch { return false; } });
@@ -226,7 +228,7 @@
     await flush(false, s);
     for (const m of s.retry || []) await send(m);
     await send({ type: 'end', sid: s.sid, reason });
-    ui.toast(`Section saved · ${s.section || 'section'} · ${s.qs.size} question${s.qs.size === 1 ? '' : 's'}`, 'ok');
+    ui.toast(`${reason === 'paused' ? 'Paused · ' : ''}Section saved · ${s.section || 'section'} · ${s.qs.size} question${s.qs.size === 1 ? '' : 's'}`, 'ok');
   }
   async function flush(first, s = S) {
     if (!s) return;
@@ -296,6 +298,7 @@
   }
 
   let partialSince = null, diagSent = false, lastLabelSent = 0, lastLabelText = null;
+  // section end reasons: 'paused' is saved like any other end
   const looksLikeTest = () => /mock|test|exam|quiz|practice|sim/i.test(location.href + ' ' + document.title) || SECTION_RE.test(document.title);
   function tick() { try { tickInner(); } catch (e) { if (S) S.meta.diag.tickErrors++; logError('tick', e); } }
   function tickInner() {
@@ -307,6 +310,7 @@
       lastLabelText = st.label.text; lastLabelSent = t0; send({ type: 'frameLabel', text: st.label.text, num: st.label.num, section: st.section });
     }
     const ok = !!st.label && (st.opt.els.length >= 2 || !!st.tita);
+    if (paused) { if (S) end('paused'); return; }
     if (!S) {
       seenOk = ok || (forced && (st.label || st.opt.els.length >= 2)) ? seenOk + 1 : 0;
       if (seenOk >= 2) { start(st.section); return; }
@@ -407,11 +411,12 @@
       root.innerHTML = `<style>
         .p{pointer-events:auto;display:flex;align-items:center;gap:8px;font:600 12px/1 system-ui,Segoe UI,sans-serif;color:#fff;background:#1b1d26;border-radius:999px;padding:7px 12px 7px 10px;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer;user-select:none;opacity:.92}
         .p:hover{opacity:1}.d{width:10px;height:10px;border-radius:50%;background:#e53935;animation:b 1.4s infinite}.mini .t{display:none}.mini{padding:7px}
-        .t{white-space:nowrap}.toast{pointer-events:none;margin-top:8px;font:600 12px system-ui,Segoe UI,sans-serif;color:#fff;background:#2e7d32;border-radius:8px;padding:8px 12px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+        .t{white-space:nowrap}.x{pointer-events:auto;font:600 11px system-ui,Segoe UI,sans-serif;color:#1b1d26;background:#fff;border:0;border-radius:999px;padding:4px 9px;cursor:pointer}.mini .x{display:none}.toast{pointer-events:none;margin-top:8px;font:600 12px system-ui,Segoe UI,sans-serif;color:#fff;background:#2e7d32;border-radius:8px;padding:8px 12px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
         .toast.warn{background:#b26a00}@keyframes b{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.d{animation:none}}
-      </style><div class="p" title="Mock Tracker is recording. Click to shrink."><span class="d"></span><span class="t"></span></div><div class="toast" hidden></div>`;
+      </style><div class="p"><span class="d"></span><span class="t"></span><button class="x" title="Pause Mock Tracker (saves this section)">Pause</button></div><div class="toast" hidden></div>`;
       pill = root.querySelector('.p'); toastEl = root.querySelector('.toast');
-      pill.addEventListener('click', (e) => { e.stopPropagation(); mini = !mini; pill.classList.toggle('mini', mini); });
+      pill.addEventListener('click', (e) => { e.stopPropagation(); if (e.target.closest('.x')) return; mini = !mini; pill.classList.toggle('mini', mini); });
+      pill.querySelector('.x').addEventListener('click', (e) => { e.stopPropagation(); send({ type: 'setPaused', value: true }); });
       document.documentElement.appendChild(host);
     };
     const show = () => { if (host) host.style.display = hidden ? 'none' : ''; };
@@ -518,7 +523,8 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, _s, reply) => {
-    if (msg?.type === 'toggle') { if (S) { end('manual'); forced = false; } else { forced = true; } reply({ ok: true }); }
+    if (msg?.type === 'pause') { paused = true; forced = false; if (S) end('paused'); else if (IS_TOP) ui.toast('Mock Tracker paused', 'warn'); reply({ ok: true }); }
+    else if (msg?.type === 'resume') { paused = false; forced = true; seenOk = 0; if (IS_TOP) ui.toast('Mock Tracker is on: recording starts when a question appears', 'ok'); reply({ ok: true }); }
     else if (msg?.type === 'saved' && IS_TOP) { ui.toast(msg.text, msg.ok === false ? 'warn' : 'ok'); }
     else if (msg?.type === 'sharedLabel') { if (msg.text) shared = { text: msg.text, num: msg.num, section: msg.section, at: Date.now() }; }
     else if (msg?.type === 'diagnose') { sendDiag('manual: owner says this page is not recording correctly'); reply({ ok: true }); }

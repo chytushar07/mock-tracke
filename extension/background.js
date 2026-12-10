@@ -435,7 +435,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     : msg?.type === 'end' ? finalize(msg.sid, msg.reason).then(() => ({ ok: true }))
     : msg?.type === 'review' ? onReview(msg)
     : msg?.type === 'guard' ? onGuard(msg, tabId)
-    : msg?.type === 'config' ? getConfig().then((config) => ({ config }))
+    : msg?.type === 'config' ? Promise.all([getConfig(), isPaused()]).then(([config, paused]) => ({ config, paused }))
+    : msg?.type === 'setPaused' ? setPaused(!!msg.value).then(() => ({ ok: true }))
     : msg?.type === 'siteAllowed' ? siteAllowed(msg.host)
     : msg?.type === 'allowSite' ? allowSite(msg.host, msg.tabId)
     : msg?.type === 'frameLabel' ? (tabId != null ? chrome.tabs.sendMessage(tabId, { type: 'sharedLabel', text: msg.text, num: msg.num, section: msg.section }).catch(() => {}) : Promise.resolve()).then(() => ({ ok: true }))
@@ -457,14 +458,20 @@ async function popupStatus(tabId) {
   const hs = await headers();
   const { log: L = [], warnings = [] } = await store.get(['log', 'warnings']);
   const cfg = await getConfig();
-  return { ok: true, guard: guardedTabs.get(tabId) || null, cfgVersion: cfg?.version, updatePending, safetyCopies: (await allCopies()).length, warnings,
+  return { ok: true, paused: await isPaused(), guard: guardedTabs.get(tabId) || null, cfgVersion: cfg?.version, updatePending, safetyCopies: (await allCopies()).length, warnings,
     log: L.filter((e) => e.level !== 'info' || ['guard', 'review', 'update', 'recover', 'resume', 'safety'].includes(e.kind)).slice(-8).reverse(),
     recording: hs.filter((h) => h.status === 'recording' && h.tabId === tabId).map((h) => ({ section: h.meta?.section, since: h.created })), pending: hs.filter((h) => h.status !== 'recording').length, recent: idx.slice(-5).reverse().map((s) => ({ file: s.file, at: s.startUtc })) };
 }
-chrome.commands.onCommand.addListener(async (cmd) => {
-  if (cmd !== 'toggle-recording') return;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab) chrome.tabs.sendMessage(tab.id, { type: 'toggle' }).catch(() => {});
-});
+// ---------- the on/off switch (Pause / Start), remembered across restarts ----------
+async function isPaused() { return !!(await store.get('paused')).paused; }
+async function setPaused(v) {
+  await store.set({ paused: v });
+  await chrome.action.setBadgeText({ text: v ? 'II' : '' }).catch(() => {});
+  if (v) await chrome.action.setBadgeBackgroundColor({ color: '#616161' }).catch(() => {});
+  log({ kind: 'pause', msg: v ? 'Paused by you: nothing is recorded until you press Start' : 'Started by you: recording begins when a question appears' });
+  for (const t of await chrome.tabs.query({}).catch(() => [])) chrome.tabs.sendMessage(t.id, { type: v ? 'pause' : 'resume' }).catch(() => {});
+}
+chrome.commands.onCommand.addListener(async (cmd) => { if (cmd === 'toggle-recording') setPaused(!(await isPaused())); });
+isPaused().then((p) => p && chrome.action.setBadgeText({ text: 'II' }).catch(() => {}));
 // test hook (used by the automated end-to-end tests only)
-self.__mt = { sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies };
+self.__mt = { sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies, setPaused, isPaused };

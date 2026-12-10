@@ -1,19 +1,26 @@
 <!doctype html><html><head><meta charset="utf-8"><style>
-body{font:13px/1.4 system-ui,Segoe UI,sans-serif;width:320px;margin:0;padding:12px;color:#222}
-h1{font-size:14px;margin:0 0 8px}.s{padding:8px;border-radius:6px;background:#f3f4f6;margin-bottom:8px}
-.rec{background:#e7f6ec}.grd{background:#fdecea}.warn{background:#fff4e0}button{width:100%;margin:4px 0;padding:7px;border:1px solid #ccd;border-radius:6px;background:#fff;cursor:pointer}
-button:hover{background:#f5f7ff}button.main{background:#c2185b;color:#fff;border-color:#c2185b}ul{padding-left:16px;margin:4px 0;font-size:11px;color:#555;word-break:break-word}small{color:#777}
-details{margin-top:6px}summary{cursor:pointer;color:#555}
+body{font:14px/1.45 system-ui,Segoe UI,sans-serif;width:320px;margin:0;padding:14px;color:#1b1d26}
+h1{font-size:15px;margin:0 0 10px}.s{padding:10px 12px;border-radius:10px;background:#f1f2f5;margin-bottom:10px;font-weight:600}
+.rec{background:#e7f6ec;color:#1b5e20}.off{background:#eceff1;color:#37474f}.grd{background:#fdecea;color:#8e1b1b}.warn{background:#fff4e0;color:#7a4b00;font-weight:400}
+.row{display:flex;gap:8px}button{font:inherit;width:100%;padding:10px;border-radius:10px;border:1px solid #cfd3dc;background:#fff;cursor:pointer}
+button:hover{background:#f6f7fb}.go{background:#2e7d32;color:#fff;border-color:#2e7d32;font-weight:600}.stop{background:#c62828;color:#fff;border-color:#c62828;font-weight:600}
+button:disabled{opacity:.4;cursor:default}.hint{font-size:12px;color:#5d6070;margin:6px 0 10px}
+details{margin-top:10px;border-top:1px solid #e3e5ea;padding-top:8px}summary{cursor:pointer;color:#5d6070}details button{margin:6px 0 2px;text-align:left}details p{font-size:12px;color:#5d6070;margin:0 0 6px}
+ul{padding-left:16px;margin:4px 0;font-size:12px;color:#555;word-break:break-word}
 </style></head><body>
 <h1>Mock Tracker</h1>
 <div id="status" class="s">Checking…</div>
-<button id="allow" class="main" hidden>Record anyway on this site (it's practice)</button>
+<div class="row"><button id="start" class="go">▶ Start</button><button id="pause" class="stop">⏸ Pause</button></div>
+<p class="hint" id="hint">Start: records automatically whenever a mock question is on screen. Pause: saves what you're doing and records nothing until you press Start. Shortcut: Alt+Shift+M.</p>
+<button id="allow" class="go" hidden>Record on this site anyway (it's practice)</button>
 <div id="warn" class="s warn" hidden></div>
-<button id="toggle">Start / stop recording this tab (Alt+Shift+M)</button>
-<button id="review">Capture review page now</button>
-<button id="diag">Not recording correctly? Save page outline for a fix</button>
-<button id="folder">Open saved images folder</button>
-<div><small>Recently saved</small><ul id="recent"></ul></div>
-<details><summary>Log: where it stopped itself, errors, updates</summary><ul id="log"></ul>
-<button id="resave">Re-save images from the last 30 days</button><small id="meta"></small></details>
+<button id="folder">Open my saved questions folder</button>
+<details><summary>More (rarely needed)</summary>
+  <button id="review">Save the answers from this page</button><p>Use on a solutions/results page if the correct answers weren't picked up by themselves.</p>
+  <button id="diag">This page isn't recorded properly</button><p>Saves the page's layout (no question text) so it can be fixed for this site.</p>
+  <button id="resave">Save my last 30 days of images again</button><p>If you deleted or lost some files in the MockTracker folder.</p>
+  <div><small>Recently saved</small><ul id="recent"></ul></div>
+  <div><small>What it did and why</small><ul id="log"></ul></div>
+  <small id="meta"></small>
+</details>
 <script src="popup.js"></script></body></html>

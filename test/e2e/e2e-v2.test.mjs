@@ -49,20 +49,20 @@ test('split frames: number in the page, options in a child frame', async () => {
 });
 
 test('soft guard: paused and logged until the owner allows the site', async () => {
-  const { ctx, downloads, sw } = await launch(undefined, ['--host-resolver-rules=MAP mettl.com 127.0.0.1']);
+  const { ctx, downloads, sw } = await launch(undefined, ['--host-resolver-rules=MAP testpad.local 127.0.0.1']);
   const page = await ctx.newPage();
-  await page.goto('http://mettl.com:8765/?sections=QA&n=3&tita=0'); await wait(2500);
+  await page.goto('http://testpad.local:8765/?sections=QA&n=3&tita=0'); await wait(2500);
   assert.equal((await sw.evaluate(async () => (await self.__mt.headers()).length)), 0, 'nothing recorded before allowing');
   const log1 = await logOf(sw);
-  assert.ok(log1.some((e) => e.kind === 'guard' && /mettl\.com/.test(e.msg) && /also runs real exams/.test(e.msg)), 'stop is logged with the reason');
-  const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ url: '*://mettl.com/*' }))[0].id);
-  await sw.evaluate((id) => self.__mt.allowSite('mettl.com', id), tabId); // what the popup's "Record anyway" does
+  assert.ok(log1.some((e) => e.kind === 'guard' && /testpad\.local/.test(e.msg) && /also runs real exams/.test(e.msg)), 'stop is logged with the reason');
+  const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ url: '*://testpad.local/*' }))[0].id);
+  await sw.evaluate((id) => self.__mt.allowSite('testpad.local', id), tabId); // what the popup's "Record anyway" does
   await wait(1500);
   await page.locator('#options .opt').nth(1).click(); await wait(500);
   await page.click('#submit-section');
   await waitFor(async () => (await decodedAll(downloads)).length >= 1);
   const ds = await decodedAll(downloads); await ctx.close();
-  assert.equal(ds.length, 1); assert.equal(ds[0].meta.platform, 'mettl.com');
+  assert.equal(ds.length, 1); assert.equal(ds[0].meta.platform, 'testpad.local');
 });
 
 test('hard guard cannot be loosened by remote site settings', async () => {
@@ -199,4 +199,28 @@ test('GMAT Club style: question per page, facts from text, one session, question
   const html = fs.readdirSync(downloads).map((f) => path.join(downloads, f)).map((f) => fs.readFileSync(f, 'utf8')).find((t) => t.startsWith('<!DOCTYPE html'));
   assert.ok(html, 'section review page saved'); assert.match(html, /Show answer/); assert.match(html, /Correct answer: <b>D<\/b>/); assert.match(html, /<img src="Q1\.png"/); assert.match(html, /Reading before first answer/);
   await ctx.close();
+});
+
+test('Pause really stops (no auto-restart), Start resumes; the switch survives a browser restart', async () => {
+  const { ctx, downloads, sw, userDataDir } = await launch();
+  const page = await ctx.newPage();
+  await page.goto('http://localhost:8765/?sections=QA&n=3&tita=0'); await wait(1500);
+  await page.locator('#options .opt').nth(1).click(); await wait(800);
+  await sw.evaluate(() => self.__mt.setPaused(true)); // what the Pause button / the page label's Pause does
+  await waitFor(async () => (await decodedAll(downloads)).length >= 1, 20000);
+  await page.click('#next'); await wait(800); await page.locator('#options .opt').nth(2).click(); await wait(4000);
+  const whilePaused = await sw.evaluate(async () => (await self.__mt.headers()).filter((h) => h.status === 'recording').length);
+  const saved = await decodedAll(downloads);
+  await sw.evaluate(() => self.__mt.setPaused(false));
+  await wait(2500); await page.locator('#options .opt').nth(3).click(); await wait(2000);
+  const afterStart = await sw.evaluate(async () => (await self.__mt.headers()).filter((h) => h.status === 'recording').length);
+  await sw.evaluate(() => self.__mt.setPaused(true)); await wait(1000);
+  await ctx.close();
+  const again = await launch(userDataDir);
+  const stillPaused = await again.sw.evaluate(() => self.__mt.isPaused());
+  await again.ctx.close();
+  assert.equal(saved.length, 1, 'pausing saved the section'); assert.equal(saved[0].meta.endReason, 'paused');
+  assert.equal(whilePaused, 0, 'nothing records while paused, even when answering');
+  assert.equal(afterStart, 1, 'Start resumes recording');
+  assert.equal(stillPaused, true, 'paused stays paused after restarting Chrome');
 });
