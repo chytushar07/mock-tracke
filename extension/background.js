@@ -95,7 +95,7 @@ function onShot(msg, sender) {
     const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
     const blob = await (await fetch(url)).blob();
     const d = await idb();
-    await new Promise((res) => { const t = d.transaction('shots', 'readwrite'); t.objectStore('shots').put({ key: `${msg.sid}|${msg.i}|${msg.k}`, sid: msg.sid, i: msg.i, k: msg.k, blob, at: Date.now() }); t.oncomplete = res; t.onerror = res; });
+    await new Promise((res) => { const t = d.transaction('shots', 'readwrite'); t.objectStore('shots').put({ key: `${msg.sid}|${msg.i}|${msg.k}`, sid: msg.sid, i: msg.i, k: msg.k, blob, rect: msg.rect || null, at: Date.now() }); t.oncomplete = res; t.onerror = res; });
   }).catch((e) => log({ level: 'warn', kind: 'shot', msg: 'Screenshot failed: ' + e.message }, 'shotfail', 600e3));
   return done.then(() => ({ ok: true }));
 }
@@ -107,19 +107,70 @@ async function shotsFor(sid) {
 async function dropShots(list) { const d = await idb(); await new Promise((res) => { const t = d.transaction('shots', 'readwrite'); for (const x of list) t.objectStore('shots').delete(x.key); t.oncomplete = res; t.onerror = res; }); }
 async function composeShots(list) {
   if (!list.length) return null;
-  const bms = []; for (const x of list.sort((a, b) => a.k - b.k).slice(0, MAX_SHOTS)) { try { bms.push(await createImageBitmap(x.blob)); } catch { /* skip */ } }
+  const bms = [];
+  for (const x of list.sort((a, b) => a.k - b.k).slice(0, MAX_SHOTS)) {
+    try {
+      const full = await createImageBitmap(x.blob);
+      if (x.rect && x.rect.vw) { // crop to the question area (rect is in page pixels; the capture is in device pixels)
+        const k = full.width / x.rect.vw;
+        bms.push(await createImageBitmap(full, Math.round(x.rect.x * k), Math.round(x.rect.y * k), Math.max(1, Math.round(x.rect.w * k)), Math.max(1, Math.round(x.rect.h * k))));
+      } else bms.push(full);
+    } catch { /* skip */ }
+  }
   if (!bms.length) return null;
-  const hs = bms.map((b) => Math.round(b.height * SHOT_W / b.width)); const H = hs.reduce((a, b) => a + b, 0);
-  const c = new OffscreenCanvas(SHOT_W, H); const g = c.getContext('2d'); let y = 0;
-  bms.forEach((b, k) => { g.drawImage(b, 0, y, SHOT_W, hs[k]); y += hs[k]; if (k) { g.fillStyle = '#c2185b'; g.fillRect(0, y - hs[k], SHOT_W, 3); } });
-  const px = g.getImageData(0, 0, SHOT_W, H).data; const rgb = new Uint8Array(SHOT_W * H * 3);
+  // never enlarge a narrow crop (keeps text sharp); cap width at SHOT_W
+  const W = Math.min(SHOT_W, Math.max(...bms.map((b) => b.width)));
+  const hs = bms.map((b) => Math.round(b.height * Math.min(1, W / b.width))); const H = hs.reduce((a, b) => a + b, 0);
+  const c = new OffscreenCanvas(W, H); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); let y = 0;
+  bms.forEach((b, k) => { const w = Math.round(b.width * Math.min(1, W / b.width)); g.drawImage(b, 0, y, w, hs[k]); if (k) { g.fillStyle = '#c2185b'; g.fillRect(0, y, W, 3); } y += hs[k]; });
+  const px = g.getImageData(0, 0, W, H).data; const rgb = new Uint8Array(W * H * 3);
   for (let i = 0, j = 0; i < px.length; i += 4, j += 3) { rgb[j] = px[i]; rgb[j + 1] = px[i + 1]; rgb[j + 2] = px[i + 2]; }
-  return { w: SHOT_W, h: H, rgb };
+  return { w: W, h: H, rgb };
 }
+// One page per section, saved next to its question images: double-click it to review the section with no website.
+const escH = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ansL = (v) => (v == null || v === '' ? '—' : typeof v === 'number' ? ('ABCDEF'[v] ?? String(v)) : String(v));
+const mmssB = (ms) => { if (ms == null) return '—'; const s2 = Math.round(ms / 1000); return `${Math.floor(s2 / 60)}:${String(s2 % 60).padStart(2, '0')}`; };
+function sectionPage(meta, questions, rows, imgNames) {
+  const right = rows.filter((r) => r.correct === true).length, judged = rows.filter((r) => r.correct != null).length;
+  const when = new Date(Date.parse(meta.startUtc) || Date.now()).toLocaleString();
+  const cards = questions.map((q) => {
+    const m = rows.find((r) => r.i === q.i) || {};
+    const state = m.final == null || m.final === '' ? 'Skipped' : m.correct === true ? 'Right' : m.correct === false ? 'Wrong' : 'No answer key';
+    const key = m.answer ?? q.answer;
+    const opts = (q.options || []).map((o, k) => {
+      const cls = [k === key ? 'key' : '', k === m.final ? 'you' : ''].join(' ').trim();
+      return `<li class="${cls}"><b>${'ABCDEF'[k] || k + 1}</b> ${escH(String(o).replace(/^[A-F]\s*[).:-]?\s*/, ''))}${k === m.final ? ' <em>your answer</em>' : ''}</li>`;
+    }).join('');
+    const facts = [['Result', state], ['Your answer', ansL(m.final)], ['Time', mmssB(m.timeMs)], ['Reading before first answer', mmssB(m.readMs)], ['Answer path', (m.trail || []).map(ansL).join(' → ') || '—'], ['Answer changes', m.changes ?? 0], ['Visits', m.visits ?? 0], ['Options hovered', (m.hoverOpts || []).map(ansL).join(', ') || '—'], ['Away from the window', mmssB(m.focusLostMs)], ['Idle', mmssB(m.idleMs)], ['Marked for review', m.marked ? 'yes' : 'no'], ['Last time on this site', q.previous || '—'], ['Patterns', (m.patterns || []).join(', ') || '—']];
+    return `<article id="q${escH(q.label)}" class="${state === 'Right' ? 'ok' : state === 'Wrong' ? 'bad' : ''}">
+<h2>Q${escH(q.label)} <span class="pill">${escH(state)}</span></h2>
+<p class="tags">${escH([q.topic, q.subtopic, q.difficulty, q.level].filter(Boolean).join(' · '))}</p>
+${imgNames.has(q.i) ? `<img src="${escH(imgNames.get(q.i))}" alt="Question ${escH(q.label)} as it looked">` : ''}
+${q.stem ? `<details><summary>Question text</summary><p class="stem">${escH(q.stem)}</p></details>` : ''}
+${opts ? `<ol class="opts">${opts.replace(/class="([^"]*)key([^"]*)"/g, 'class="$1$2" data-key')}</ol>` : ''}
+<details class="answer"><summary>Show answer</summary><p>Correct answer: <b>${escH(ansL(key))}</b>${q.answerSource ? ` (${escH(q.answerSource)})` : ''}</p>${q.solution ? `<p class="stem">${escH(q.solution)}</p>` : ''}${/^https:\/\//.test(q.url || '') ? `<p><a href="${escH(q.url)}" target="_blank" rel="noopener">Open the original page and its explanations</a></p>` : ''}</details>
+<table>${facts.map(([k, v]) => `<tr><th>${escH(k)}</th><td>${escH(v)}</td></tr>`).join('')}</table>
+</article>`;
+  }).join('\n');
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escH(meta.exam)} ${escH(meta.section)} · ${escH(meta.mock || '')}</title>
+<style>body{font:16px/1.5 system-ui,Segoe UI,sans-serif;margin:0;background:#f6f6f8;color:#1b1d26}header{background:#c2185b;color:#fff;padding:20px max(4vw,16px)}header h1{margin:0;font-size:26px}main{max-width:1040px;margin:0 auto;padding:16px}
+article{background:#fff;border:1px solid #e3d3db;border-left:6px solid #bbb;border-radius:12px;padding:16px;margin:16px 0}article.ok{border-left-color:#1b1d26}article.bad{border-left-color:#d32f2f}
+h2{margin:0 0 4px;font-size:20px}.pill{font-size:13px;background:#f3e1ea;border-radius:99px;padding:2px 10px;vertical-align:middle}.bad .pill{background:#d32f2f;color:#fff}.ok .pill{background:#1b1d26;color:#fff}
+.tags{color:#5d6070;margin:0 0 8px}img{max-width:100%;border:1px solid #ddd;border-radius:8px}.stem{white-space:pre-wrap}
+.opts{list-style:none;padding:0}.opts li{padding:6px 10px;border-radius:8px;margin:4px 0;background:#f6f6f8}.opts li.you{outline:2px solid #1b1d26}.answer[open] .opts{}.opts em{color:#5d6070;font-size:13px}
+details{margin:8px 0}summary{cursor:pointer;font-weight:600;color:#c2185b}details.answer[open] ~ table{}table{border-collapse:collapse;font-size:14px;margin-top:8px}th{text-align:left;color:#5d6070;font-weight:500;padding:3px 16px 3px 0}td{padding:3px 0}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}nav a{color:#fff;background:rgba(255,255,255,.18);border-radius:6px;padding:2px 8px;text-decoration:none}</style>
+<style>article:has(details.answer[open]) .opts [data-key]{background:#e6f4ea;outline:2px solid #2e7d32}</style></head><body>
+<header><h1>${escH(meta.exam)} ${escH(meta.section)} · ${escH(meta.mock || meta.platform)}</h1><div>${escH(when)} · ${escH(mmssB(meta.durationMs))} · ${judged ? `${right}/${judged} right` : 'answer key not captured'} · ${questions.length} question(s)</div>
+<nav>${questions.map((q) => `<a href="#q${escH(q.label)}">Q${escH(q.label)}</a>`).join('')}</nav></header>
+<main>${cards}</main></body></html>`;
+}
+
 async function saveQuestionImages(meta, questions, events) {
   const shots = await shotsFor(meta.sid);
   const rows = computeMetrics({ meta, questions, events });
-  let n = 0;
+  let n = 0; const imgNames = new Map();
   for (const q of questions) {
     const mine = shots.filter((x) => x.i === q.i);
     const m = rows.find((r) => r.i === q.i) || {};
@@ -128,10 +179,15 @@ async function saveQuestionImages(meta, questions, events) {
       const bytes = await encodeQuestion({ meta: { sid: meta.sid, exam: meta.exam, platform: meta.platform, mock: meta.mock, section: meta.section, startUtc: meta.startUtc, tzOffsetMin: meta.tzOffsetMin, url: meta.url }, i: q.i, question: q, metrics: m, events: evs }, await composeShots(mine));
       const filename = fileName({ ...meta, kind: 'question', label: q.label, i: q.i });
       await quietDownload({ url: toDataUrl(bytes), filename, conflictAction: 'uniquify', saveAs: false });
-      n++;
+      imgNames.set(q.i, filename.split('/').pop()); n++;
     } catch (e) { log({ level: 'warn', kind: 'question', msg: `Question image ${q.label} failed: ${e.message}` }); }
   }
   await dropShots(shots);
+  try { // the section's own review page, in the same folder as its question images
+    const html = sectionPage(meta, questions, rows, imgNames);
+    const page = fileName(meta).replace(/\.png$/, '') + '/index.html';
+    await quietDownload({ url: 'data:text/html;base64,' + btoa(unescape(encodeURIComponent(html))), filename: page, conflictAction: 'overwrite', saveAs: false });
+  } catch (e) { log({ level: 'warn', kind: 'question', msg: 'Section page failed: ' + e.message }); }
   return n;
 }
 async function keepCopy(sid, filename, bytes) {

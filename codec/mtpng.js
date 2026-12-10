@@ -381,7 +381,7 @@ export async function encodeQuestion(data, shot = null) {
   const state = m.final == null || m.final === '' ? 'SKIPPED' : m.correct === true ? 'RIGHT' : m.correct === false ? 'WRONG' : 'KEY PENDING';
   const col = state === 'RIGHT' ? [90, 200, 120] : state === 'WRONG' ? [255, 110, 110] : [200, 200, 200];
   img.text(12, y0 + 10, `Q${q.label ?? (data.i + 1)}  ${data.meta?.exam || ''} ${data.meta?.section || ''}  ${q.topic || ''}${q.difficulty ? '  ' + q.difficulty : ''}`.slice(0, Math.floor((W - 24) / 12)), [240, 240, 240], 2);
-  img.text(12, y0 + 36, `${state}  YOU ${ans(m.final)}  KEY ${ans(m.answer ?? q.answer)}  TIME ${fmtDur(m.timeMs)}  READ ${fmtDur(m.readMs)}  PATH ${(m.trail || []).map(ans).join('>') || '-'}`.slice(0, Math.floor((W - 24) / 12)), col, 2);
+  img.text(12, y0 + 36, `${state}  YOU ${ans(m.final)}  TIME ${fmtDur(m.timeMs)}  READ ${fmtDur(m.readMs)}  PATH ${(m.trail || []).map(ans).join('>') || '-'}`.slice(0, Math.floor((W - 24) / 12)), col, 2);
   const payload = { v: VERSION, kind: 'question', ...data, qid: `${data.meta?.sid}:${data.i}` };
   const body = enc.encode(JSON.stringify(payload));
   const z = await deflate(body);
@@ -410,8 +410,8 @@ export function fileName(meta = {}) {
   const stamp = `${Y}-${M}-${p(d.getUTCDate())}_${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
   const kind = meta.kind === 'review' ? 'REVIEW' : clean(meta.kind === 'question' ? (meta.exam || 'OTHER') : (meta.exam || 'OTHER'), 8);
   if (meta.kind === 'question') {
-    const sid8q = clean(String(meta.sid || uuid()).replace(/-/g, ''), 8);
-    return `MockTracker/${Y}/${M}/questions/${stamp}_${kind}_${clean(meta.platform)}_${clean(meta.section)}_Q${clean(meta.label, 6)}_${sid8q}-${Number(meta.i) || 0}.png`;
+    // question images live in a folder named like their section image, right next to it
+    return fileName({ ...meta, kind: undefined }).replace(/\.png$/, '') + `/Q${clean(meta.label, 6)}.png`;
   }
   const sid8 = clean(String(meta.sid || uuid()).replace(/-/g, ''), 8);
   return `MockTracker/${Y}/${M}/${stamp}_${kind}_${clean(meta.platform)}_${clean(meta.mock)}_${clean(meta.section)}_${sid8}.png`;

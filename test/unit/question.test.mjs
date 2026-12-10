@@ -14,7 +14,7 @@ test('question image: screenshot picture + all data inside, round trip', async (
   assert.equal(d.qdata.qid, 'abc-123:4'); assert.equal(d.qdata.question.stem, data.question.stem); assert.equal(d.qdata.metrics.timeMs, 74000);
   const bad = png.slice(); bad[bad.length - 30] ^= 0xff;
   const b = await decode(bad); assert.notEqual(b.level, 'full'); assert.ok(b.errors.length);
-  assert.match(fileName({ ...data.meta, kind: 'question', label: '5', i: 4 }), /^MockTracker\/2026\/12\/questions\/2026-12-11_053300_GMAT_gmatclub.com_Verbal_Q5_abc123-4\.png$/);
+  assert.match(fileName({ ...data.meta, kind: 'question', label: '5', i: 4 }), /^MockTracker\/2026\/12\/2026-12-11_053300_GMAT_gmatclub.com_na_Verbal_abc123\/Q5\.png$/);
   assert.ok(png.length < 60000);
 });
 test('question image without a screenshot still works', async () => {

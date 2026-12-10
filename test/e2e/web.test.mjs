@@ -17,6 +17,13 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
     fs.writeFileSync(path.join(dir, `s${k}.png`), await encodeSession(session));
   }
   fs.copyFileSync(path.join(dir, 's0.png'), path.join(dir, 'renamed-copy.png'));
+  { // the same section taken again later (same questions) and once by an early buggy recorder
+    const d0 = await decode(new Uint8Array(fs.readFileSync(path.join(dir, 's0.png'))));
+    const again = { meta: { ...d0.meta, sid: 'again-0000-4000-8000-000000000001', startUtc: '2026-12-01T09:00:00Z' }, questions: d0.questions, events: d0.events, cursor: [] };
+    fs.writeFileSync(path.join(dir, 'again.png'), await encodeSession(again));
+    const early = { meta: { ...d0.meta, sid: 'early-000-4000-8000-000000000002', ext: '0.3.0' }, questions: d0.questions, events: d0.events, cursor: [] };
+    fs.writeFileSync(path.join(dir, 'early.png'), await encodeSession(early));
+  }
   { // a question image (screenshot + data) for question 0 of the first section
     const d0 = await decode(new Uint8Array(fs.readFileSync(path.join(dir, 's0.png'))));
     const w = 300, h = 120, rgb = new Uint8Array(w * h * 3).fill(240);
@@ -34,8 +41,8 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   await page.setInputFiles('#files', fs.readdirSync(dir).map((f) => path.join(dir, f)));
   await page.waitForFunction(() => /new section/.test(document.querySelector('#progmsg').textContent), null, { timeout: 60000 });
   const msg = await page.textContent('#progmsg');
-  assert.match(msg, /60 new section\(s\)/); assert.match(msg, /1 already uploaded/); assert.match(msg, /1 not Mock Tracker/);
-  assert.equal(await page.textContent('#kpi-sessions'), '60');
+  assert.match(msg, /62 new section\(s\)/); assert.match(msg, /1 already uploaded/); assert.match(msg, /1 not Mock Tracker/);
+  assert.equal(await page.textContent('#kpi-sessions'), '62');
   assert.deepEqual(errors.filter((e) => !/favicon|status of 404/.test(e)), [], 'no errors after upload');
   assert.ok(await page.locator('#sheet .q').count() >= 18);
   await page.locator('#sheet .q').first().click();
@@ -48,13 +55,19 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   await page.screenshot({ path: path.join(os.tmpdir(), 'mt-web-phone.png') });
   // question bank: cards, one with a screenshot, filters, detail dialog
   assert.match(await page.textContent('#progmsg'), /1 question image/);
-  assert.match(await page.textContent('#bank-count'), /1,200 question/);
+  assert.match(await page.textContent('#bank-count'), /^1,200 question\(s\) · 1,222 attempt\(s\)$/);
+  assert.match(await page.textContent('#f-old-label'), /Show 22 early test recording/);
+  await page.check('#f-old'); assert.match(await page.textContent('#bank-count'), /1,244 attempt/); await page.uncheck('#f-old');
+  await page.fill('#f-q', 'CAT VARC s500 q0]'); await page.waitForTimeout(400);
+  assert.equal(await page.locator('#bank .qcard').count(), 1, 'a question seen twice is one card');
+  assert.match(await page.locator('#bank .qcard').first().textContent(), /2 attempts/);
+  assert.equal(await page.locator('#bank .qcard img').count(), 1, 'the card shows the screenshot from its question image');
+  await page.fill('#f-q', ''); await page.waitForTimeout(400);
   assert.equal(await page.locator('#bank .qcard').count(), 24);
   await page.selectOption('#f-status', 'wrong');
   const wrongCards = await page.locator('#bank .qcard.wrong').count();
   assert.ok(wrongCards > 0 && wrongCards === await page.locator('#bank .qcard').count(), 'filter shows only wrong answers');
-  await page.selectOption('#f-status', ''); await page.selectOption('#f-sort', 'oldest');
-  assert.equal(await page.locator('#bank .qcard img').first().count(), 1, 'oldest question shows its screenshot');
+  await page.selectOption('#f-status', '');
   await page.locator('#bank .qcard').first().click();
   assert.equal(await page.isVisible('#qdialog'), true); assert.match(await page.textContent('#qdialog'), /Answer path/);
   await page.click('#qdialog-close'); assert.equal(await page.isVisible('#qdialog'), false);

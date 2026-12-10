@@ -163,7 +163,7 @@ test('never watches chat/doc sites (no recording, no outline) even when they tal
 });
 
 test('GMAT Club style: question per page, facts from text, one session, question images with screenshots', async () => {
-  const { ctx, downloads } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
+  const { ctx, downloads, sw } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
   const page = await ctx.newPage();
   await page.goto('http://gmatclub.com:8765/gc/q1.html'); await wait(2500);
   assert.equal(await page.locator('[data-mock-tracker]').count(), 1, 'on-page recording indicator is shown');
@@ -176,7 +176,7 @@ test('GMAT Club style: question per page, facts from text, one session, question
   await page.locator('.gc-q-option').nth(3).click(); await wait(2500);
   await page.goto('about:blank'); // leave the question pages: the session ends ~20 s later
   await waitFor(async () => (await decodedAll(downloads, true)).length >= 3, 60000); await wait(1500);
-  const ds = await decodedAll(downloads, true); await ctx.close();
+  const ds = await decodedAll(downloads, true);
   const sec = ds.filter((d) => d.kind === 'session'); const qs = ds.filter((d) => d.kind === 'question');
   assert.equal(sec.length, 1, 'one session for consecutive question pages');
   const s = sec[0];
@@ -192,6 +192,11 @@ test('GMAT Club style: question per page, facts from text, one session, question
   for (const q of qs) assert.equal(q.qdata.meta.sid, s.meta.sid);
   const q1img = qs.find((q) => q.qdata.i === q1.i);
   assert.equal(q1img.qdata.metrics.correct, false); assert.deepEqual(q1img.qdata.metrics.trail, [1]);
-  const f = pngsIn(downloads).find((p) => /\/questions\//.test(p) || true);
-  assert.ok(f);
+  const qimg = qs.find((q) => q.qdata.i === q1.i);
+  assert.ok(qimg, 'question image exists');
+  const idx = await sw.evaluate(async () => (await chrome.storage.local.get('idx')).idx);
+  assert.match(idx.at(-1).file, /^MockTracker\/\d{4}\/\d{2}\/[^/]+_GMAT-Club-practice_Verbal_[0-9a-f]{8}\.png$/);
+  const html = fs.readdirSync(downloads).map((f) => path.join(downloads, f)).map((f) => fs.readFileSync(f, 'utf8')).find((t) => t.startsWith('<!DOCTYPE html'));
+  assert.ok(html, 'section review page saved'); assert.match(html, /Show answer/); assert.match(html, /Correct answer: <b>D<\/b>/); assert.match(html, /<img src="Q1\.png"/); assert.match(html, /Reading before first answer/);
+  await ctx.close();
 });

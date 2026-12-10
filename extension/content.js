@@ -259,7 +259,15 @@
     setTimeout(async () => {
       if (!(S && S.sid === sid && S.cur === i && !document.hidden)) return;
       ui.hideFor(true); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      await Promise.race([send({ type: 'shot', sid, i, k: n }), new Promise((r) => setTimeout(r, 3000))]);
+      // crop to the question itself (not ads, headers or sidebars); full screen if it can't be found
+      const el = (S.qEl && S.qEl.isConnected && S.qEl) || (AD.question && q1(AD.question)) || null;
+      let rect = null;
+      if (el && IS_TOP) {
+        const b = el.getBoundingClientRect(), pad = 12;
+        const x0 = Math.max(0, b.left - pad), y0 = Math.max(0, b.top - pad), x1 = Math.min(innerWidth, b.right + pad), y1 = Math.min(innerHeight, b.bottom + pad);
+        if (x1 - x0 > 200 && y1 - y0 > 120) rect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0, vw: innerWidth, vh: innerHeight };
+      }
+      await Promise.race([send({ type: 'shot', sid, i, k: n, rect }), new Promise((r) => setTimeout(r, 3000))]);
       ui.hideFor(false);
     }, delay);
   }
@@ -269,13 +277,15 @@
     if (!S.qs.has(i) || !S.qs.get(i).stem) {
       const scope = st.scope || document.body;
       const optTexts = st.opt.els.map((e) => txt(e).slice(0, 2000));
+      let qEl = (AD.question && q1(AD.question)) || scope;
       let stem = AD.stem ? txt(q1(AD.stem)) : txt(scope);
       for (const o of optTexts) if (o) stem = stem.replace(o, '');
       for (let x = scope?.parentElement, k = 0; !AD.stem && x && k < 4 && stem.replace(/\s+/g, ' ').length < 80; x = x.parentElement, k++) {
         let t2 = txt(x); for (const o of optTexts) if (o) t2 = t2.replace(o, '');
-        if (t2.length < 20000) stem = t2;
+        if (t2.length < 20000) { stem = t2; qEl = x; }
       }
       stem = stem.replace(st.label.text, '').trim().slice(0, 20000);
+      S.qEl = qEl;
       const key = st.label.num != null ? 'n' + st.label.num : 't' + st.label.text;
       upsertQ(i, { key, title: st.label.num != null ? undefined : st.label.text, url: location.href.slice(0, 300), label: st.label.num != null ? String(st.label.num) : String(i - 999), type: st.opt.els.length ? 'mcq' : st.tita ? 'tita' : 'unknown', stem, options: optTexts }); // final only comes from answer events (keeps it across a resume)
       const passage = findPassage(scope); if (passage) upsertQ(i, { passage });

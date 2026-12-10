@@ -485,10 +485,34 @@ function fillSelect(sel, values, label) {
   for (const v of values) { const o = el('option', null, v); o.value = v; sel.append(o); }
   if (values.includes(cur)) sel.value = cur;
 }
+// recordings made before v0.3.1 on question-per-page sites counted the site's restored old answer as a
+// new one and lost the answer key: they are hidden unless the owner asks to see them
+const ver = (v) => String(v || '0').split('.').map((x) => +x || 0).reduce((a, x) => a * 1000 + x, 0);
+const isEarlyTest = (r) => r.rec.meta?.ext && ver(r.rec.meta.ext) < ver('0.3.1');
+const qKey = (r) => r.q.fp || (r.q.title ? 't:' + r.q.title : null) || (r.q.stem ? 's:' + r.q.stem.slice(0, 120) : r.qid);
+const MARK = { right: '✓', wrong: '✗', skipped: '–', pending: '?', disputed: '!' };
+function groupQuestions(rows) {
+  const by = new Map();
+  for (const r of rows) { const k = qKey(r); if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
+  return [...by.values()].map((att) => {
+    att.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.q.i - b.q.i);
+    const last = att[att.length - 1];
+    const answered = att.filter((a) => a.status !== 'skipped');
+    const best = answered.length ? answered[answered.length - 1] : last; // latest real attempt decides the result
+    const img = [...att].reverse().find((a) => a.img)?.img || null;
+    return { ...best, attempts: att, img, totalMs: att.reduce((s2, a) => s2 + (a.m.timeMs || 0), 0) };
+  });
+}
 function renderBank() {
-  const rows = bankRows();
-  $('#bankband').hidden = rows.length === 0;
-  $('#bank-count').textContent = rows.length ? `${rows.length.toLocaleString()} question(s)` : '';
+  const showOld = $('#f-old').checked;
+  const raw = bankRows();
+  const hiddenOld = raw.filter(isEarlyTest).length;
+  $('#f-old-wrap').hidden = hiddenOld === 0;
+  $('#f-old-label').textContent = `Show ${hiddenOld} early test recording(s) (before v0.3.1, answers unreliable)`;
+  const rows = groupQuestions(showOld ? raw : raw.filter((r) => !isEarlyTest(r)));
+  $('#bankband').hidden = raw.length === 0;
+  const nAtt = rows.reduce((a, r) => a + r.attempts.length, 0);
+  $('#bank-count').textContent = rows.length ? `${rows.length.toLocaleString()} question(s) · ${nAtt.toLocaleString()} attempt(s)` : '';
   const uniq = (f) => [...new Set(rows.map(f).filter(Boolean))].sort();
   fillSelect($('#f-exam'), uniq((r) => r.exam), 'All exams');
   fillSelect($('#f-section'), uniq((r) => r.section), 'All sections');
@@ -510,7 +534,7 @@ function renderBank() {
     const meta = el('div', 'qmeta');
     meta.append(el('span', 'pill ' + r.status, STATUS[r.status]), el('b', null, `${r.exam} ${r.section} · Q${r.q.label ?? r.q.i + 1}`));
     meta.append(el('span', 'muted', [r.topic, r.subtopic, r.difficulty].filter(Boolean).join(' · ') || 'No topic yet'));
-    meta.append(el('span', 'muted', `${mmss(r.m.timeMs)} · ${r.m.changes || 0} change(s) · ${r.date ? new Date(r.date).toLocaleDateString() : ''}`));
+    meta.append(el('span', 'muted', `${r.attempts.length > 1 ? `${r.attempts.length} attempts ${r.attempts.map((a) => MARK[a.status]).join(' ')} · ` : ''}${mmss(r.m.timeMs)} · ${r.m.changes || 0} change(s) · ${r.date ? new Date(r.date).toLocaleDateString() : ''}`));
     meta.append(el('span', 'qstem', (r.q.title || r.q.stem || '').slice(0, 160)));
     card.append(meta);
     card.onclick = () => openQuestion(r);
@@ -529,6 +553,13 @@ function openQuestion(r) {
   if ((r.m.patterns || []).length) body.append(el('p', 'tags', r.m.patterns.map((p) => PATTERN[p] || p).join(' · ')));
   const v = r.q.fp ? H.verdicts.get(r.q.fp) : null;
   if (v) body.append(el('p', 'muted', `Claude on the answer key: ${v.verdict}${v.claudeAnswer != null ? ` (thinks ${ansText(v.claudeAnswer)})` : ''}. ${v.note || ''}`));
+  if (r.attempts && r.attempts.length > 1) {
+    body.append(el('h4', null, `Your ${r.attempts.length} attempts`));
+    const tb = el('table'); tb.append(Object.assign(el('tr'), {}));
+    tb.firstChild.append(el('th', null, 'When'), el('th', null, 'Result'), el('th', null, 'Your answer'), el('th', 'num', 'Time'), el('th', null, 'Path'));
+    for (const a of r.attempts) { const tr = el('tr'); tr.append(el('td', null, a.date ? new Date(a.date).toLocaleString() : ''), el('td', null, STATUS[a.status]), el('td', null, ansText(a.m.final)), el('td', 'num', mmss(a.m.timeMs)), el('td', null, (a.m.trail || []).map(ansText).join(' → ') || '—')); tb.append(tr); }
+    body.append(tb);
+  }
   if (r.q.passage) body.append(el('p', 'stem', r.q.passage));
   if (r.q.stem) body.append(el('p', 'stem', r.q.stem));
   if ((r.q.options || []).length) { const ol = el('ol', 'opts'); r.q.options.forEach((o) => ol.append(el('li', null, o))); body.append(ol); }
@@ -537,7 +568,7 @@ function openQuestion(r) {
   dlg.hidden = false; $('#qdialog-close').focus();
 }
 {
-  for (const id of ['#f-exam', '#f-section', '#f-topic', '#f-diff', '#f-status', '#f-sort']) $(id).addEventListener('change', () => { bankState.page = 0; renderBank(); });
+  for (const id of ['#f-exam', '#f-section', '#f-topic', '#f-diff', '#f-status', '#f-sort', '#f-old']) $(id).addEventListener('change', () => { bankState.page = 0; renderBank(); });
   let t; $('#f-q').addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { bankState.page = 0; renderBank(); }, 200); });
   $('#bank-prev').addEventListener('click', () => { bankState.page--; renderBank(); $('#bankband').scrollIntoView(); });
   $('#bank-next').addEventListener('click', () => { bankState.page++; renderBank(); $('#bankband').scrollIntoView(); });
