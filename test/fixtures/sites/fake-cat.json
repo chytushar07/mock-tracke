@@ -1,0 +1,4 @@
+{"kind":"mocktracker-diagnostic","host":"localhost","reason":"example fixture","expect":{"adapter":"fake-cat","label":"Question No. 2","options":4,"tita":false,"section":"QA"},
+ "skeleton":{"t":"body","k":[{"t":"div","id":"top","k":[{"t":"span","id":"mock-name","x":"Fake SimCAT 01"},{"t":"span","id":"section-tabs","k":[{"t":"span","c":"active","x":"QA"}]}]},
+  {"t":"div","id":"question","k":[{"t":"div","id":"q-label","x":"Question No. 2"},{"t":"div","id":"q-stem","x":"[120 chars]"},
+   {"t":"div","id":"options","k":[{"t":"label","c":"opt","k":[{"t":"input","a":{"type":"radio","name":"ans"}}],"x":"A) 11"},{"t":"label","c":"opt","k":[{"t":"input","a":{"type":"radio","name":"ans"}}],"x":"B) 21"},{"t":"label","c":"opt","k":[{"t":"input","a":{"type":"radio","name":"ans"}}],"x":"C) 31"},{"t":"label","c":"opt","k":[{"t":"input","a":{"type":"radio","name":"ans"}}],"x":"D) 41"}]}]}]}}

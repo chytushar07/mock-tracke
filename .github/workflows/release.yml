@@ -1,0 +1,59 @@
+# Builds the extension zip whenever extension/manifest.json's version changes on main,
+# attaches it to a GitHub Release, and — once the store secrets exist — uploads it to the
+# Edge Add-ons and Chrome Web Store so installed copies update themselves.
+# Secrets (repo Settings → Secrets and variables → Actions), all optional:
+#   EDGE_PRODUCT_ID, EDGE_CLIENT_ID, EDGE_API_KEY                     (Partner Center → Publish API, v1.1)
+#   CWS_EXTENSION_ID, CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN (Chrome Web Store API)
+name: Release extension
+on:
+  push:
+    branches: [main]
+    paths: ['extension/manifest.json']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+      EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+      EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+      CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+      CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+      CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+      CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node --test 'test/unit/*.test.mjs' 'test/independent/*.test.mjs'
+      - name: Build zip
+        id: b
+        run: |
+          node scripts/sync-codec.mjs
+          git diff --exit-code -- extension/codec web/codec extension/adapters.js
+          V=$(node -p "require('./extension/manifest.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          (cd extension && zip -qr ../mock-tracker-$V.zip . -x 'README-adapters.md')
+      - name: GitHub release (skipped if this version exists)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          V=${{ steps.b.outputs.version }}
+          gh release view "v$V" >/dev/null 2>&1 || gh release create "v$V" "mock-tracker-$V.zip" --title "Mock Tracker $V" --notes "Extension $V. Store copies update automatically."
+      - name: Edge Add-ons
+        if: env.EDGE_API_KEY != ''
+        run: |
+          set -e
+          V=${{ steps.b.outputs.version }}
+          H=(-H "Authorization: ApiKey $EDGE_API_KEY" -H "X-ClientID: $EDGE_CLIENT_ID")
+          LOC=$(curl -sS -D - -o /dev/null "${H[@]}" -H "Content-Type: application/zip" -X POST -T "mock-tracker-$V.zip" \
+            "https://api.addons.microsoftedge.microsoft.com/v1/products/$EDGE_PRODUCT_ID/submissions/draft/package" | awk -F': ' 'tolower($1)=="location"{print $2}' | tr -d '\r')
+          for i in $(seq 1 30); do S=$(curl -sS "${H[@]}" "https://api.addons.microsoftedge.microsoft.com/v1/products/$EDGE_PRODUCT_ID/submissions/draft/package/operations/$LOC"); echo "$S"; echo "$S" | grep -q '"InProgress"' || break; sleep 10; done
+          echo "$S" | grep -q '"Succeeded"'
+          curl -sS -f "${H[@]}" -X POST -d '{"notes":"Automated update from GitHub."}' "https://api.addons.microsoftedge.microsoft.com/v1/products/$EDGE_PRODUCT_ID/submissions"
+      - name: Chrome Web Store
+        if: env.CWS_REFRESH_TOKEN != ''
+        run: |
+          npx --yes chrome-webstore-upload-cli@3 upload --source "mock-tracker-${{ steps.b.outputs.version }}.zip" \
+            --extension-id "$CWS_EXTENSION_ID" --client-id "$CWS_CLIENT_ID" --client-secret "$CWS_CLIENT_SECRET" --refresh-token "$CWS_REFRESH_TOKEN" --auto-publish

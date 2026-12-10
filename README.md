@@ -3,6 +3,7 @@
 Records everything you do in a CAT / GMAT practice mock and saves it as one image per section. Drop the images into the website to get topic accuracy, error patterns, trends and a Claude-written coaching report.
 
 ## Install (Windows, Chrome or Edge) — 2 minutes, once
+Best: install from the Edge Add-ons store once it's listed (updates itself; see `docs/STORE.md`). Until then:
 1. On this GitHub page: **Code → Download ZIP**, then extract it (e.g. to `Documents\mock-tracker`).
 2. Open `chrome://extensions` (Edge: `edge://extensions`) and turn on **Developer mode**.
 3. Click **Load unpacked** and choose the `extension` folder inside the extracted folder.
