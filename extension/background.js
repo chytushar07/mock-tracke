@@ -88,12 +88,16 @@ const SHOT_W = 1000, MAX_SHOTS = 3;
 function onShot(msg, sender) {
   const done = shotQ = shotQ.then(async () => {
     const tab = sender.tab; if (!tab) return;
-    const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
-    if (active?.id !== tab.id) return; // never capture a different tab
-    const wait = 600 - (Date.now() - lastShotAt); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); // Chrome allows ~2 captures/s
-    lastShotAt = Date.now();
-    const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
-    const blob = await (await fetch(url)).blob();
+    let blob;
+    if (msg.dataUrl) blob = await (await fetch(msg.dataUrl)).blob(); // picture of the question element made by the page
+    else {
+      const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+      if (active?.id !== tab.id) return; // never capture a different tab
+      const wait = 600 - (Date.now() - lastShotAt); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); // Chrome allows ~2 captures/s
+      lastShotAt = Date.now();
+      const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+      blob = await (await fetch(url)).blob();
+    }
     const d = await idb();
     await new Promise((res) => { const t = d.transaction('shots', 'readwrite'); t.objectStore('shots').put({ key: `${msg.sid}|${msg.i}|${msg.k}`, sid: msg.sid, i: msg.i, k: msg.k, blob, rect: msg.rect || null, at: Date.now() }); t.oncomplete = res; t.onerror = res; });
   }).catch((e) => log({ level: 'warn', kind: 'shot', msg: 'Screenshot failed: ' + e.message }, 'shotfail', 600e3));
@@ -131,7 +135,7 @@ async function composeShots(list) {
 const escH = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ansL = (v) => (v == null || v === '' ? '—' : typeof v === 'number' ? ('ABCDEF'[v] ?? String(v)) : String(v));
 const mmssB = (ms) => { if (ms == null) return '—'; const s2 = Math.round(ms / 1000); return `${Math.floor(s2 / 60)}:${String(s2 % 60).padStart(2, '0')}`; };
-function sectionPage(meta, questions, rows, imgNames) {
+function sectionPage(meta, questions, rows, imgNames, answerNames = new Map()) {
   const right = rows.filter((r) => r.correct === true).length, judged = rows.filter((r) => r.correct != null).length;
   const when = new Date(Date.parse(meta.startUtc) || Date.now()).toLocaleString();
   const cards = questions.map((q) => {
@@ -149,7 +153,7 @@ function sectionPage(meta, questions, rows, imgNames) {
 ${imgNames.has(q.i) ? `<img src="${escH(imgNames.get(q.i))}" alt="Question ${escH(q.label)} as it looked">` : ''}
 ${q.stem ? `<details><summary>Question text</summary><p class="stem">${escH(q.stem)}</p></details>` : ''}
 ${opts ? `<ol class="opts">${opts.replace(/class="([^"]*)key([^"]*)"/g, 'class="$1$2" data-key')}</ol>` : ''}
-<details class="answer"><summary>Show answer</summary><p>Correct answer: <b>${escH(ansL(key))}</b>${q.answerSource ? ` (${escH(q.answerSource)})` : ''}</p>${q.solution ? `<p class="stem">${escH(q.solution)}</p>` : ''}${/^https:\/\//.test(q.url || '') ? `<p><a href="${escH(q.url)}" target="_blank" rel="noopener">Open the original page and its explanations</a></p>` : ''}</details>
+<details class="answer"><summary>Show answer</summary><p>Correct answer: <b>${escH(ansL(key))}</b>${q.answerSource ? ` (${escH(q.answerSource)})` : ''}</p>${answerNames.has(q.i) ? `<img src="${escH(answerNames.get(q.i))}" alt="The question after the answer was shown">` : ''}${q.solution ? `<p class="stem">${escH(q.solution)}</p>` : ''}${/^https:\/\//.test(q.url || '') ? `<p><a href="${escH(q.url)}" target="_blank" rel="noopener">Open the original page and its explanations</a></p>` : ''}</details>
 <table>${facts.map(([k, v]) => `<tr><th>${escH(k)}</th><td>${escH(v)}</td></tr>`).join('')}</table>
 </article>`;
   }).join('\n');
@@ -170,9 +174,10 @@ nav{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}nav a{color:#fff;backgro
 async function saveQuestionImages(meta, questions, events) {
   const shots = await shotsFor(meta.sid);
   const rows = computeMetrics({ meta, questions, events });
-  let n = 0; const imgNames = new Map();
+  let n = 0; const imgNames = new Map(); const answerNames = new Map();
   for (const q of questions) {
-    const mine = shots.filter((x) => x.i === q.i);
+    const mine = shots.filter((x) => x.i === q.i && x.k < 100);
+    const ans = shots.find((x) => x.i === q.i && x.k >= 100);
     const m = rows.find((r) => r.i === q.i) || {};
     const evs = events.filter((e) => e.q === q.i);
     try {
@@ -180,11 +185,16 @@ async function saveQuestionImages(meta, questions, events) {
       const filename = fileName({ ...meta, kind: 'question', label: q.label, i: q.i });
       await quietDownload({ url: toDataUrl(bytes), filename, conflictAction: 'uniquify', saveAs: false });
       imgNames.set(q.i, filename.split('/').pop()); n++;
+      if (ans) { // the same box after the answer was revealed: a plain picture, shown only behind "Show answer"
+        const aName = filename.replace(/\.png$/, '-answer.png');
+        await quietDownload({ url: toDataUrl(new Uint8Array(await ans.blob.arrayBuffer())), filename: aName, conflictAction: 'uniquify', saveAs: false });
+        answerNames.set(q.i, aName.split('/').pop());
+      }
     } catch (e) { log({ level: 'warn', kind: 'question', msg: `Question image ${q.label} failed: ${e.message}` }); }
   }
   await dropShots(shots);
   try { // the section's own review page, in the same folder as its question images
-    const html = sectionPage(meta, questions, rows, imgNames);
+    const html = sectionPage(meta, questions, rows, imgNames, answerNames);
     const page = fileName(meta).replace(/\.png$/, '') + '/index.html';
     await quietDownload({ url: 'data:text/html;base64,' + btoa(unescape(encodeURIComponent(html))), filename: page, conflictAction: 'overwrite', saveAs: false });
   } catch (e) { log({ level: 'warn', kind: 'question', msg: 'Section page failed: ' + e.message }); }
@@ -440,7 +450,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     : msg?.type === 'end' ? finalize(msg.sid, msg.reason).then(() => ({ ok: true }))
     : msg?.type === 'review' ? onReview(msg)
     : msg?.type === 'guard' ? onGuard(msg, tabId)
-    : msg?.type === 'config' ? Promise.all([getConfig(), isPaused()]).then(([config, paused]) => ({ config, paused }))
+    : msg?.type === 'config' ? Promise.all([getConfig(), isPaused(), store.get('learned')]).then(([config, paused, l]) => ({ config, paused, learned: (l.learned || {})[sender.url ? new URL(sender.url).hostname : ''] || null }))
+    : msg?.type === 'learn' ? store.get('learned').then(async ({ learned = {} }) => { learned[msg.host] = msg.selector; await store.set({ learned }); log({ kind: 'learn', msg: `Learned where questions are on ${msg.host} (${msg.selector})` }, 'learn:' + msg.host + msg.selector); return { ok: true }; })
     : msg?.type === 'setPaused' ? setPaused(!!msg.value).then(() => ({ ok: true }))
     : msg?.type === 'siteAllowed' ? siteAllowed(msg.host)
     : msg?.type === 'allowSite' ? allowSite(msg.host, msg.tabId)

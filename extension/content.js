@@ -29,6 +29,7 @@
   const EV = { Q_ENTER: 1, Q_LEAVE: 2, SELECT: 3, CLEAR: 4, TEXT: 5, MARK: 6, UNMARK: 7, FOCUS_LOST: 8, FOCUS_GAIN: 9, IDLE_START: 10, IDLE_END: 11, HOVER_OPT: 12, SCROLL: 13, SUBMIT: 14, PAUSE: 15, CALC: 16 };
   const hostMatch = (a) => (a.hosts || []).some((h) => { try { return new RegExp(h, 'i').test(host); } catch { return false; } });
   const AD = (cfg.adapters || []).find(hostMatch) || { id: 'generic' };
+  if (!AD.question && boot?.learned) AD.learnedQuestion = boot.learned; // learned on this site earlier from your clicks
   const LABEL_RE = /\bQ(?:uestion|ues\.?|\.)?\s*(?:No\.?|Number|#)?\s*[:.\-]?\s*(\d{1,3})(?:\s*(?:of|\/)\s*(\d{1,3}))?\b/i;
   const SECTION_RE = /\b(VARC|DILR|LRDI|QA|QUANT(?:ITATIVE)?(?:\s+APTITUDE)?|VERBAL(?:\s+(?:ABILITY|REASONING))?|DATA\s+INSIGHTS|DATA\s+INTERPRETATION|LOGICAL\s+REASONING|READING\s+COMPREHENSION|SECTION\s+\d)\b/i;
   const SUBMIT_RE = /\b(submit|end\s+(?:test|section|exam)|finish)\b/i;
@@ -267,6 +268,103 @@
   // screenshots: when a question first appears, then when the student scrolls a screen further (max 3 per question)
   const shotCount = new Map(); let lastShotY = 0;
   const revealed = new Set(); // questions whose answer may now be visible on the page
+  // ---- picture of just the question element (like "Inspect element"), full height, no ads or headers ----
+  const STYLE_PROPS = ['display', 'box-sizing', 'width', 'max-width', 'min-width', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+    'border-top', 'border-right', 'border-bottom', 'border-left', 'border-radius', 'background-color', 'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
+    'text-align', 'text-decoration', 'text-transform', 'white-space', 'word-break', 'overflow-wrap', 'list-style-type', 'vertical-align', 'flex-direction', 'flex-wrap', 'flex-grow', 'flex-shrink', 'flex-basis',
+    'align-items', 'justify-content', 'gap', 'grid-template-columns', 'opacity', 'table-layout', 'border-collapse', 'text-indent'];
+  const toDataUrl = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+  async function elementPicture(el) {
+    const src = [el, ...el.querySelectorAll('*')];
+    const clone = el.cloneNode(true);
+    const dst = [clone, ...clone.querySelectorAll('*')];
+    if (src.length !== dst.length || src.length > 4000) throw new Error('too complex');
+    for (let k = 0; k < src.length; k++) {
+      const o = src[k], c = dst[k];
+      if (!(c instanceof Element)) continue;
+      const tag = c.tagName.toLowerCase();
+      if (['script', 'style', 'iframe', 'video', 'audio', 'object', 'embed', 'noscript', 'link'].includes(tag)) { c.remove(); continue; }
+      for (const a of [...c.attributes]) if (/^on/i.test(a.name) || a.name === 'style' || a.name === 'srcset') c.removeAttribute(a.name);
+      if (c.namespaceURI === 'http://www.w3.org/2000/svg' && tag !== 'svg') continue;
+      const cs = getComputedStyle(o);
+      if (cs.display === 'none' || cs.visibility === 'hidden') { c.remove(); continue; }
+      c.setAttribute('style', STYLE_PROPS.map((p2) => `${p2}:${cs.getPropertyValue(p2)}`).join(';') + ';position:static;height:auto;overflow:visible');
+      if (tag === 'input' && (o.type === 'radio' || o.type === 'checkbox')) { if (o.checked) c.setAttribute('checked', ''); else c.removeAttribute('checked'); }
+      if (tag === 'input' && o.type !== 'radio' && o.type !== 'checkbox') c.setAttribute('value', o.value || '');
+      if (tag === 'img') {
+        try { c.setAttribute('src', await toDataUrl(await (await fetch(o.currentSrc || o.src, { credentials: 'include' })).blob())); }
+        catch { c.replaceWith(Object.assign(document.createElement('span'), { textContent: '[figure]' })); }
+      }
+      if (tag === 'canvas') { try { const im = document.createElement('img'); im.setAttribute('src', o.toDataURL()); im.setAttribute('style', c.getAttribute('style')); c.replaceWith(im); } catch { c.remove(); } }
+    }
+    for (const sel of [].concat(AD.pictureHide || [])) clone.querySelectorAll(sel).forEach((x) => x.remove());
+    const W = Math.ceil(el.getBoundingClientRect().width), H = Math.ceil(Math.max(el.scrollHeight, el.getBoundingClientRect().height)) + 40;
+    clone.setAttribute('style', clone.getAttribute('style') + `;width:${W}px;margin:0;background-color:#fff`);
+    const xml = new XMLSerializer().serializeToString(clone);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" style="background:#fff;padding:12px;box-sizing:border-box;width:${W}px">${xml.replace(/^<([a-z0-9-]+)\s/i, '<$1 ')}</div></foreignObject></svg>`;
+    const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); await img.decode();
+    const k2 = Math.min(1.5, 1400 / W);
+    const cv = document.createElement('canvas'); cv.width = Math.round(W * k2); cv.height = Math.round(H * k2);
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
+    // trim the empty space left below the content
+    const data = g.getImageData(0, 0, cv.width, cv.height).data; let last = cv.height - 1;
+    outer: for (; last > 0; last--) { for (let x = 0; x < cv.width; x += 3) { const o2 = (last * cv.width + x) * 4; if (data[o2] < 245 || data[o2 + 1] < 245 || data[o2 + 2] < 245) break outer; } }
+    const out = document.createElement('canvas'); out.width = cv.width; out.height = Math.min(cv.height, last + Math.round(16 * k2));
+    out.getContext('2d').drawImage(cv, 0, 0);
+    const blob = await new Promise((r) => out.toBlob(r, 'image/png')); // throws if the page tainted the picture
+    if (!blob || out.height < 60) throw new Error('empty picture');
+    return toDataUrl(blob);
+  }
+  // Learn which element is "the question" from the option the student clicks: climb from the options
+  // until the box also holds the question text. Remembered per site so later pages are pictured at once.
+  function learnContainer(optEls) {
+    if (!optEls?.length) return null;
+    const optText = optEls.map((e) => txt(e));
+    let x = commonAncestor(optEls[0], optEls[optEls.length - 1]);
+    for (let k = 0; x && k < 6; k++, x = x.parentElement) {
+      let t = txt(x); for (const o of optText) t = t.replace(o, '');
+      if (t.replace(/\s+/g, ' ').trim().length >= 80 && x.getBoundingClientRect().height < innerHeight * 4) return x;
+    }
+    return null;
+  }
+  function selectorFor(el) {
+    const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter((c) => /^[A-Za-z][\w-]{1,40}$/.test(c)).slice(0, 2) : [];
+    if (el.id && /^[A-Za-z][\w-]{1,40}$/.test(el.id) && !/\d{3,}/.test(el.id)) return '#' + el.id;
+    return cls.length ? el.tagName.toLowerCase() + '.' + cls.join('.') : null;
+  }
+  function learnFromClick(i, optEls) {
+    if (AD.question) return; // the site's settings already say where the question is
+    const el = learnContainer(optEls); if (!el) return;
+    S.qEl = el;
+    const sel = selectorFor(el);
+    if (sel && sel !== AD.learnedQuestion && document.querySelectorAll(sel).length === 1) { AD.learnedQuestion = sel; send({ type: 'learn', host, selector: sel }); }
+    if (!pictured.has(i) && !revealed.has(i)) takePicture(i);
+  }
+  // after the answer is revealed (Submit / Show answer): one more picture of the same box, kept behind "Show answer"
+  const answerPictured = new Set();
+  function takeAnswerPicture(i) {
+    if (!S || answerPictured.has(i)) return; answerPictured.add(i); const sid = S.sid;
+    setTimeout(async () => {
+      if (!S || S.sid !== sid) return;
+      const el = (S.qEl && S.qEl.isConnected && S.qEl) || (AD.question && q1(AD.question)) || (AD.learnedQuestion && q1(AD.learnedQuestion));
+      if (!el || !IS_TOP) return;
+      try { const dataUrl = await elementPicture(el); send({ type: 'shot', sid, i, k: 100, dataUrl, element: true, answer: true }); } catch { /* the text explanation is still saved */ }
+    }, 1500);
+  }
+  const pictured = new Set(); // questions that already have their element picture
+  async function takePicture(i) {
+    if (!S || revealed.has(i) || pictured.has(i)) return false;
+    const el = (AD.question && q1(AD.question)) || (S.qEl && S.qEl.isConnected && S.qEl !== document.body && S.qEl.querySelector('input, [role=radio], [class*=option i]') && S.qEl) || (AD.learnedQuestion && q1(AD.learnedQuestion)) || null;
+    if (!el || el === document.body || !IS_TOP) return false;
+    const sid = S.sid;
+    try {
+      const dataUrl = await elementPicture(el);
+      if (!S || S.sid !== sid || revealed.has(i)) return false;
+      pictured.add(i); shotCount.set(i, 3); // no screen shots needed for this question any more
+      await send({ type: 'shot', sid, i, k: 0, dataUrl, element: true });
+      return true;
+    } catch (e) { send({ type: 'log', level: 'warn', kind: 'shot', host, msg: 'Element picture failed, using a screenshot instead: ' + (e?.message || e) }); return false; }
+  }
   function takeShot(i, delay = 900) {
     if (!S || !IS_TOP && window.innerHeight < 300) return;
     if (revealed.has(i)) return;
@@ -274,6 +372,8 @@
     shotCount.set(i, n + 1); lastShotY = scrollY; const sid = S.sid;
     setTimeout(async () => {
       if (!(S && S.sid === sid && S.cur === i && !document.hidden) || revealed.has(i)) return;
+      if (n === 0 && await takePicture(i)) return; // exact element picture worked
+      if (pictured.has(i)) return;
       ui.hideFor(true); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       // crop to the question itself (not ads, headers or sidebars); full screen if it can't be found
       const el = (S.qEl && S.qEl.isConnected && S.qEl) || (AD.question && q1(AD.question)) || null;
@@ -358,7 +458,7 @@
         // the page restored an earlier answer before the student touched anything: remember it, don't count it
         S.sel.set(i, st.opt.sel); upsertQ(i, { prefilled: st.opt.sel });
       } else if (st.opt.sel !== prev) {
-        if (st.opt.sel === -1) push(EV.CLEAR, i); else push(EV.SELECT, i, st.opt.sel);
+        if (st.opt.sel === -1) push(EV.CLEAR, i); else { push(EV.SELECT, i, st.opt.sel); if (lastUserAct >= S.enterAt) learnFromClick(i, st.opt.els); }
         S.sel.set(i, st.opt.sel); upsertQ(i, { final: st.opt.sel === -1 ? null : st.opt.sel });
         if (S.submitAt) S.submitAt = null;
       }
@@ -399,9 +499,9 @@
     if (!S) return;
     const b = e.target.closest?.('button, a, input[type=submit], input[type=button], [role=button]');
     if (!b) return;
-    if (S.cur !== null && /show\s*answer|solution|explanation/i.test(txt(b) || b.value || '')) revealed.add(S.cur);
+    if (S.cur !== null && /show\s*answer|solution|explanation/i.test(txt(b) || b.value || '')) { revealed.add(S.cur); takeAnswerPicture(S.cur); }
     const isSubmit = (AD.submit && b.matches(AD.submit)) || SUBMIT_RE.test(txt(b) || b.value || '');
-    if (isSubmit && S.cur !== null) revealed.add(S.cur);
+    if (isSubmit && S.cur !== null) { revealed.add(S.cur); if (AD.noSubmitEnd) takeAnswerPicture(S.cur); }
     if (isSubmit) { push(EV.SUBMIT, S.cur); if (!AD.noSubmitEnd) { S.submitAt = now(); S.lastEvent = S.submitAt; } }
   }, true);
   addEventListener('scroll', () => { if (S && S.cur !== null && Math.abs(scrollY - lastShotY) > innerHeight * 0.6) { clearTimeout(S.shotTimer); const i = S.cur; S.shotTimer = setTimeout(() => takeShot(i, 0), 700); } }, { passive: true });

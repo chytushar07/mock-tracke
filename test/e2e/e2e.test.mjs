@@ -14,13 +14,13 @@ test.before(async () => { srv = await serve(); });
 test.after(() => srv.close());
 
 // question images (one per question, v0.3) are checked separately; most tests look at section/review images
-async function decodedAll(dir, withQuestions = false) { const out = []; for (const f of listPngs(dir)) { const b = new Uint8Array(fs.readFileSync(f)); if (b[0] !== 137) continue; /* skip the section's index.html */ const d = await decode(b); if (withQuestions || d.kind !== 'question') out.push(d); } return out; }
+async function decodedAll(dir, withQuestions = false) { const out = []; for (const f of listPngs(dir)) { const b = new Uint8Array(fs.readFileSync(f)); if (b[0] !== 137) continue; /* skip the section's index.html */ const d = await decode(b); if (d.level === 'none') continue; /* e.g. Qn-answer.png: plain picture */ if (withQuestions || d.kind !== 'question') out.push(d); } return out; }
 async function waitFiles(dir, n, ms = 20000) { const t = Date.now(); while (Date.now() - t < ms) { if ((await decodedAll(dir).catch(() => [])).length >= n) { await wait(500); return; } await wait(300); } }
 const pick = (page, k) => page.locator('#options .opt').nth(k).click();
 const next = (page) => page.click('#next');
 
 test('generic detector: plain CAT section with MCQ + TITA, answers, skips, cursor', async () => {
-  const { ctx, downloads } = await launch();
+  const { ctx, downloads, sw } = await launch();
   const page = await ctx.newPage();
   await page.goto('http://127.0.0.1:8765/?sections=QA&n=6&tita=2');
   await wait(1200);
@@ -34,7 +34,9 @@ test('generic detector: plain CAT section with MCQ + TITA, answers, skips, curso
   await page.click('#submit-section');
   await waitFiles(downloads, 1);
   const [d] = await decodedAll(downloads);
+  const learned = await sw.evaluate(async () => (await chrome.storage.local.get('learned')).learned || {});
   await ctx.close();
+  assert.ok(learned['127.0.0.1'], 'learned where the question box is from the clicks: ' + JSON.stringify(learned));
   assert.equal(d.level, 'full');
   assert.equal(d.meta.exam, 'CAT'); assert.equal(d.meta.section, 'QA'); assert.equal(d.meta.adapter, 'generic');
   assert.equal(d.questions.length, 6);

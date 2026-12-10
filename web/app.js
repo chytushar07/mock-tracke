@@ -95,7 +95,7 @@ async function filesFromDrop(dt) {
 }
 async function ingestFiles(files) {
   if (busy) return; busy = true;
-  const pngs = files.filter((f) => /\.png$/i.test(f.name));
+  const pngs = files.filter((f) => /\.png$/i.test(f.name) && !/-answer\.png$/i.test(f.name)); // Qn-answer.png: plain pictures for index.html
   for (const f of files.filter((x) => /\.json$/i.test(x.name))) {
     try { const j = JSON.parse(await f.text()); if (j?.kind === 'mocktracker-diagnostic' && !diagnostics.some((d) => d.at === j.at && d.host === j.host)) diagnostics.push(j); } catch { /* not ours */ }
   }
@@ -131,7 +131,7 @@ async function ingestFiles(files) {
   if (count.review) parts.push(`${count.review} review image(s)`);
   if (count.core) parts.push(`${count.core} read from the backup strip`);
   if (count.rejected) parts.push(`${count.rejected} not Mock Tracker images`);
-  const others = files.length - pngs.length - files.filter((x) => /\.json$/i.test(x.name)).length;
+  const others = files.length - pngs.length - files.filter((x) => /\.json$/i.test(x.name) || /-answer\.png$/i.test(x.name) || /\.html$/i.test(x.name)).length;
   if (others > 0) parts.push(`${others} other file(s) skipped`);
   if (diagnostics.length) parts.push(`${diagnostics.length} problem report(s) found (see Health)`);
   msg.textContent = parts.join(' · ') + '.';

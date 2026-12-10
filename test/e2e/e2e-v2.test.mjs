@@ -11,7 +11,7 @@ test.before(async () => { srv = await serve(); });
 test.after(() => srv.close());
 const pngsIn = (dir) => listPngs(dir);
 // question images (one per question, v0.3) are checked separately; most tests look at section/review images
-async function decodedAll(dir, withQuestions = false) { const out = []; for (const f of pngsIn(dir)) { const b = new Uint8Array(fs.readFileSync(f)); if (b[0] === 137) { const d = await decode(b); if (withQuestions || d.kind !== 'question') out.push(d); } } return out; }
+async function decodedAll(dir, withQuestions = false) { const out = []; for (const f of pngsIn(dir)) { const b = new Uint8Array(fs.readFileSync(f)); if (b[0] === 137) { const d = await decode(b); if (d.level === 'none') continue; /* e.g. Qn-answer.png: plain picture */ if (withQuestions || d.kind !== 'question') out.push(d); } } return out; }
 async function waitFor(fn, ms = 20000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(400); } return null; }
 const logOf = (sw) => sw.evaluate(async () => (await chrome.storage.local.get('log')).log || []);
 
@@ -199,6 +199,7 @@ test('GMAT Club style: question per page, facts from text, one session, question
   assert.match(idx.at(-1).file, /^MockTracker\/\d{4}\/\d{2}\/[^/]+_GMAT-Club-practice_Verbal_[0-9a-f]{8}\.png$/);
   const html = fs.readdirSync(downloads).map((f) => path.join(downloads, f)).map((f) => fs.readFileSync(f, 'utf8')).find((t) => t.startsWith('<!DOCTYPE html'));
   assert.ok(html, 'section review page saved'); assert.match(html, /Show answer/); assert.match(html, /Correct answer: <b>D<\/b>/); assert.match(html, /<img src="Q1\.png"/); assert.match(html, /Reading before first answer/);
+  assert.match(html, /<details class="answer">[\s\S]*?<img src="Q1-answer\.png"/, 'picture of the revealed answer sits behind "Show answer"');
   await ctx.close();
 });
 
