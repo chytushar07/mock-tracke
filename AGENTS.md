@@ -22,8 +22,9 @@ Objective: a background tool that records *everything* about each practice mock 
 - `persona/PERSONA.md` — the user persona and acceptance scenarios the tester uses
 
 ## How to run
-- Unit tests: `node --test test/`
-- End-to-end: `node test/e2e.mjs` (needs Google Chrome + playwright)
+- Unit + independent: `node --test 'test/unit/*.test.mjs' 'test/independent/*.test.mjs'`
+- End-to-end: `node --test --test-concurrency=1 test/e2e/e2e.test.mjs` (Chrome for Testing at /usr/bin/google-chrome + playwright)
+- After editing `codec/`, run `node scripts/sync-codec.mjs` (copies it into `extension/codec/`)
 
 ## Working method
 Builder writes code against `SPEC.md`. A separate tester agent, which only reads `SPEC.md` + `persona/PERSONA.md` (not the implementation), writes adversarial tests in `test/independent/`. Builder fixes until all pass.
@@ -32,4 +33,13 @@ Builder writes code against `SPEC.md`. A separate tester agent, which only reads
 (see Log; newest first)
 
 ## Log
+- 2026-12-10 — Codec, metrics, history done. Extension (MV3) done: generic detector + adapter config, journal + crash recovery, sleep handling, exam guard, review capture. Tests: 3 unit + 126 independent (black-box, written from the spec by a separate agent) + 7 end-to-end in real Chrome against `test/fake-site` — all passing. Ambiguities resolved in SPEC §7. Next: website.
 - 2026-12-10 — Repo created. Spec, persona and agent context written. Next: codec, extension, website, independent tests. Push to GitHub blocked until the Claude GitHub App has access to `chytushar07/mock-tracke`.
+
+## Adapters (how to add a real mock site)
+The generic detector handles pages showing "Question No. N" / "Question N of M" text with radio/role=radio/"option"-class choices, or a single text box (TITA). When a real site breaks it, add an entry in `extension/adapters.js` with CSS selectors (fields documented at the top of the file). Ask the owner to send the page's HTML (Ctrl+S) of a question screen and a solutions screen.
+
+## Known limits
+- Questions never opened in a section are not in the image (the page never showed them).
+- Review matching picks the recorded section whose answers agree most with "Your answer" on the page; per-site adapters make this exact.
+- Pixel fallback survives metadata stripping, not JPEG recompression; the summary card is the last fallback.

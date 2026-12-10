@@ -28,7 +28,7 @@ test('round trip + metrics', async () => {
   assert.equal(d.questions[0].stem, 'If ₹500 √2 π नमस्ते');
   assert.equal(d.cursor.length, 1000); assert.deepEqual(d.cursor[999], { t: 999 * 50, x: (999 * 37) % 10000, y: (999 * 91) % 10000 });
   const m = computeMetrics(d);
-  assert.equal(m[0].changes, 5); assert.deepEqual(m[0].trail, [0, 2, 1, 2, null, 3]);
+  assert.equal(m[0].changes, 4); assert.deepEqual(m[0].trail, [0, 2, 1, 2, 3]);
   assert.ok(m[0].patterns.includes('second_guess')); assert.equal(m[0].readMs, 20000);
   assert.equal(m[1].timeMs, 2450000 - 2400000); assert.equal(m[1].correct, true);
   assert.ok(m[2].patterns.includes('unattempted'));

@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Fake SimCAT 01</title></head>
+<body>
+<h2 id="mock-name">Fake SimCAT 01</h2>
+<div id="section-tabs"><span class="active"></span></div>
+<div id="items"></div>
+<script>
+// Solutions page for one section: ?section=QA . Mirrors index.html's answer key.
+const P = new URLSearchParams(location.search);
+const last = JSON.parse(localStorage.getItem('fake-last') || '{}');
+const s = P.get('section') || (last.sections || ['VARC'])[0];
+const N = last.n || 6, TITA = last.tita ?? 2, A = (last.A || {})[s] || {};
+document.querySelector('#section-tabs .active').textContent = s;
+const L = 'ABCD';
+document.getElementById('items').innerHTML = Array.from({ length: N }, (_, i) => {
+  const tita = i >= N - TITA; const key = tita ? String((i + 1) * 7) : L[i % 4];
+  const yours = A[i] === undefined ? '--' : tita ? A[i] : L[A[i]];
+  return `<div class="review-item"><b class="r-label">Question No. ${i + 1}</b>
+    <div class="r-correct">Correct Answer: ${key}</div><div class="r-yours">Your Answer: ${yours}</div>
+    <div class="r-time">Time Taken: ${i}m ${10 + i}s</div><div class="r-solution">Solution: because ${i} + ${i} = ${2 * i}.</div></div>`;
+}).join('');
+</script></body></html>

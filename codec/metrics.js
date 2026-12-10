@@ -55,8 +55,10 @@ export function computeMetrics(decoded) {
       s.trail.push(value); s.cur = value;
       return;
     }
-    if (same(value, s.cur)) return;
-    s.changes += 1; s.trail.push(value); s.cur = value;
+    const lastAns = s.trail[s.trail.length - 1];
+    s.cur = value;
+    if (same(value, lastAns)) return;
+    s.changes += 1; s.trail.push(value);
   };
 
   for (const e of events) {
@@ -71,12 +73,12 @@ export function computeMetrics(decoded) {
       case EV.SUBMIT: close(t); break;
       case EV.SELECT: if (q !== null) answer(q, e.arg, t); break;
       case EV.TEXT: if (q !== null) answer(q, strings[e.arg] ?? null, t); break;
-      case EV.CLEAR: if (q !== null && get(q).answered) answer(q, null, t); break;
+      case EV.CLEAR: if (q !== null) get(q).cur = null; break; // not an answer: no trail entry, no change
       case EV.MARK: if (q !== null) get(q).marked = true; break;
       case EV.UNMARK: if (q !== null) get(q).marked = false; break;
       case EV.HOVER_OPT: if (q !== null) get(q).hoverOpts.push(e.arg); break;
       case EV.PAUSE: {
-        const target = cur ?? q;
+        const target = cur; // a pause between visits belongs to no question
         if (target !== null) get(target).pauseMs += (Number(e.arg) || 0) * 1000;
         break;
       }
@@ -96,13 +98,13 @@ export function computeMetrics(decoded) {
   const rows = [];
   const byI = new Map(questions.filter(Boolean).map((q) => [q.i, q]));
   for (const [i, s] of [...st.entries()].sort((a, b) => a[0] - b[0])) {
+    if (byI.size && !byI.has(i)) continue; // events for unknown questions don't create phantom rows
     const q = byI.get(i) || {};
     const hasEvents = events.length > 0;
     const timeMs = hasEvents ? Math.max(0, s.timeMs - s.pauseMs) : (Number(q.timeMs) || 0);
     const final = q.final !== undefined && q.final !== null ? q.final : (hasEvents ? (s.cur ?? null) : null);
     let correct = q.correct ?? null;
     if (correct === null && !isEmpty(q.answer) && !isEmpty(final)) correct = same(final, q.answer);
-    if (correct === null && !isEmpty(q.answer) && isEmpty(final)) correct = false;
     rows.push({
       i, label: q.label ?? String(i + 1),
       timeMs,
@@ -118,7 +120,7 @@ export function computeMetrics(decoded) {
   const med = median(rows.filter((r) => r.timeMs > 0).map((r) => r.timeMs));
   for (const r of rows) {
     const p = r.patterns;
-    if (isEmpty(r.final)) { p.push('unattempted'); continue; }
+    if (isEmpty(r.final)) { r.correct = null; p.push('unattempted'); continue; }
     if (r.correct === false && !isEmpty(r.answer) && r.trail.some((v) => same(v, r.answer))) p.push('second_guess');
     if (med > 0 && r.correct === false && r.timeMs < 0.3 * med) p.push('rush');
     if (med > 0 && r.timeMs > 2.5 * med) p.push('sink');

@@ -86,3 +86,18 @@ All functions are ES-module exports; all byte values are `Uint8Array`; all async
 - `new History()`; `.ingest(decoded) -> "added"|"duplicate"|"patched"|"rejected"`; `.sessions()`; `.unlabeled(limit) -> [{fp, exam, section, stem}]`; `.setLabels([{fp, topic, subtopic, difficulty}])`
 - `.aggregates() -> {byTopic, byPattern, byExamSection, trend}`; `.reportInput(sid) -> object` (JSON size ≤ 100 KB for any history size)
 - `.toJSON()` / `History.fromJSON()` for storage
+
+## 7. Decisions on ambiguities (from the independent tester, test/independent/AMBIGUITIES.md)
+- `i` is the 0-based question index; event `q` refers to `i`; `q = -1` (stored as varint 0) means "no question"; `arg` is stored as varint `arg+1`, 0 = null.
+- `t` is wall-clock ms since section start (`Date.now()` based, clamped to never go backwards), so it **includes** a sleep gap; PAUSE is emitted at resume with `arg` = gap seconds and is subtracted only from the question open at that moment. A pause while no question is open belongs to no question.
+- `readMs` = active time on the question (summed over visits) before its first answer, minus pauses; `null` if never answered. Always ≤ `timeMs`.
+- `trail` = answers only (option index or TITA string); CLEAR is not an entry and not a change. `changes` = number of moves to a different answer. A→C→B→C→clear→D: trail `[A,C,B,C,D]`, 4 changes.
+- Section median uses questions with `timeMs > 0`. "Wrong" means `correct === false`; unattempted is never wrong.
+- Only PAUSE is subtracted from `timeMs`; focus-lost and idle time are reported separately but still count.
+- Out-of-order events/cursor are sorted (stable) at encode. Duplicate `mkSn`: first valid one is used and `DUPLICATE_PAYLOAD` is reported. Extra error codes: `TRUNCATED`, `DUPLICATE_PAYLOAD`, `BAD_LABEL`, `INTERNAL`.
+- "deflate" = zlib-wrapped (RFC 1950), as in PNG. Pixel core: `MKP1`, u32 big-endian length, u32 big-endian CRC-32, then zlib(JSON `{meta, q:[[label, final, correct, timeMs, changes, readMs, visits]...]}`), packed into RGB bytes row-major from x=0 of the strip's first row (alpha, if any, skipped).
+- `fileName` uses the **start** time in the user's local time: `startUtc + tzOffsetMin` where `tzOffsetMin` is minutes **east** of UTC (IST = +330). Disallowed characters become `-`; `_` is only the separator.
+- `mkLb.seq` = max existing seq + 1; `at` is an ISO string; chunk order in the file is irrelevant. Labels for a missing question are ignored at decode with `BAD_LABEL`.
+- History: a review that arrives before its session is held and applied when the session arrives (`ingest` returns `"patched"`). A core-level copy followed by a full copy of the same sid upgrades to full (`"patched"`); anything else with a known sid is `"duplicate"`. `fromJSON` takes the parsed object. Questions with a topic already set are not queued for labelling.
+- `hoverOpts` is the ordered list of option indices hovered ≥ 300 ms. Every codec/history function that touches bytes is async; `fileName`, `computeMetrics` and History methods are sync.
+- The 200 KB figure limit is enforced by the extension, not the codec.

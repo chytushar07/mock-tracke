@@ -30,25 +30,37 @@ export class History {
       i: q.i, label: q.label ?? String(q.i + 1), fp: q.fp ?? null, type: q.type ?? null,
       stem: typeof q.stem === 'string' ? q.stem.slice(0, STEM_MAX) : null,
       options: Array.isArray(q.options) ? q.options.map((o) => String(o).slice(0, 120)) : null,
-      final: q.final ?? null, correct: q.correct ?? null, answer: q.answer ?? null,
+      final: q.final ?? null, correct: q.correct ?? null, _givenCorrect: q.correct ?? null, answer: q.answer ?? null,
       solution: typeof q.solution === 'string' ? q.solution.slice(0, 400) : null,
       topic: q.topic ?? null, subtopic: q.subtopic ?? null, difficulty: q.difficulty ?? null,
       timeMs: q.timeMs, changes: q.changes, readMs: q.readMs, visits: q.visits,
     }));
     const meta = { ...decoded.meta }; delete meta.strings;
-    return { meta, level: decoded.level, questions: qs, metrics, strings: decoded.meta?.strings || [], events: decoded.level === 'full' ? decoded.events : [] };
+    const rec = { sid: meta.sid, meta, level: decoded.level, questions: qs, metrics, strings: decoded.meta?.strings || [], events: decoded.level === 'full' ? decoded.events : [] };
+    History.merge(rec);
+    return rec;
+  }
+  /** Copy derived metrics onto each stored question so a doc is self-explanatory. */
+  static merge(rec) {
+    for (const m of rec.metrics) {
+      const q = rec.questions.find((x) => x.i === m.i); if (!q) continue;
+      Object.assign(q, { timeMs: m.timeMs, readMs: m.readMs, visits: m.visits, changes: m.changes, trail: m.trail, hoverOpts: m.hoverOpts, focusLostMs: m.focusLostMs, idleMs: m.idleMs, marked: m.marked, patterns: m.patterns, correct: m.correct });
+    }
   }
 
   recompute(rec) {
-    // metrics need events; for stored records we keep events so patches can be re-scored.
-    rec.metrics = computeMetrics({ meta: { ...rec.meta, strings: rec.strings }, questions: rec.questions, events: rec.events });
+    // metrics need events; stored records keep their events so a late answer key can re-score them.
+    const questions = rec.questions.map((q) => ({ ...q, correct: q._givenCorrect ?? null }));
+    rec.metrics = computeMetrics({ meta: { ...rec.meta, strings: rec.strings }, questions, events: rec.events });
+    History.merge(rec);
   }
 
   applyReview(rec, patches) {
     for (const p of patches) {
       const q = rec.questions.find((x) => x.i === p.q); if (!q) continue;
       Object.assign(q, p.set || {});
-      if (p.set && 'answer' in p.set && !('correct' in p.set)) q.correct = null; // re-derive
+      if (p.set && 'correct' in p.set) q._givenCorrect = p.set.correct;
+      else if (p.set && 'answer' in p.set) q._givenCorrect = null; // re-derive from the new key
     }
     this.recompute(rec);
   }
@@ -60,7 +72,7 @@ export class History {
       for (const sid of r.targets || []) {
         const patches = (r.patches || []).filter((p) => !p.sid || p.sid === sid);
         const rec = this.byId.get(sid);
-        if (rec) { this.applyReview(rec, patches); any = true; } else { bump(this.pending, sid, () => []).push(...patches); any = true; }
+        if (rec) { this.applyReview(rec, patches); any = true; } else { if (!this.pending.has(sid)) this.pending.set(sid, []); this.pending.get(sid).push(...patches); any = true; }
       }
       return any ? 'patched' : 'rejected';
     }
@@ -120,7 +132,7 @@ export class History {
     const rec = (sid && this.byId.get(sid)) || all[all.length - 1];
     if (!rec) return { mock: null, history: { sessions: 0 }, previousReports: [] };
     const mock = {
-      meta: { exam: rec.meta.exam, platform: rec.meta.platform, mock: rec.meta.mock, section: rec.meta.section, startUtc: rec.meta.startUtc, durationMin: Math.round((rec.meta.durationMs || 0) / 60000), recovered: !!rec.meta.recovered },
+      meta: { sid: rec.meta.sid, exam: rec.meta.exam, platform: rec.meta.platform, mock: rec.meta.mock, section: rec.meta.section, startUtc: rec.meta.startUtc, durationMin: Math.round((rec.meta.durationMs || 0) / 60000), recovered: !!rec.meta.recovered },
       questions: rec.metrics.map((m) => {
         const q = rec.questions.find((x) => x.i === m.i) || {}; const l = this.labelOf(q);
         return { n: m.label, topic: l.topic, sub: l.subtopic, diff: l.difficulty, tS: Math.round(m.timeMs / 1000), readS: m.readMs === null ? null : Math.round(m.readMs / 1000), visits: m.visits, changes: m.changes, trail: m.trail.slice(0, 8), final: m.final, key: m.answer, ok: m.correct, pat: m.patterns, stem: q.stem ? q.stem.slice(0, 160) : null };
@@ -130,14 +142,17 @@ export class History {
     const recent = this.aggregates((r) => Date.parse(r.meta.startUtc) >= cutoff);
     const older = this.aggregates((r) => !(Date.parse(r.meta.startUtc) >= cutoff));
     const top = (o, n) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1].n - a[1].n).slice(0, n));
+    // every topic ever seen, as compact rows: [key, n, accuracy, avgTimeS, changesPerQ]
+    const rowsOf = (o) => Object.entries(o).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => [k, v.n, v.accuracy, v.avgTimeS, v.changesPerQ]);
     const trendKeys = Object.keys(this.aggregates().trend).sort().slice(-26);
     const fullTrend = this.aggregates().trend;
     const input = {
       mock,
       history: {
         sessions: all.length, questions: all.reduce((s, r) => s + r.questions.length, 0),
-        last30Days: { byTopic: top(recent.byTopic, 60), byPattern: recent.byPattern },
-        before: { byTopic: top(older.byTopic, 60), byPattern: older.byPattern },
+        topicColumns: ['exam|section|topic|subtopic', 'n', 'accuracy', 'avgTimeS', 'changesPerQ'],
+        last30Days: { byTopic: rowsOf(recent.byTopic), byPattern: recent.byPattern },
+        before: { byTopic: rowsOf(older.byTopic), byPattern: older.byPattern },
         byExamSection: this.aggregates().byExamSection,
         weeklyTrend: Object.fromEntries(trendKeys.map((k) => [k, fullTrend[k]])),
       },
@@ -146,7 +161,7 @@ export class History {
     // hard bound: 100 KB
     let s = JSON.stringify(input);
     if (s.length > 100_000) { for (const q of input.mock.questions) q.stem = null; s = JSON.stringify(input); }
-    if (s.length > 100_000) { input.history.before.byTopic = top(older.byTopic, 20); input.history.last30Days.byTopic = top(recent.byTopic, 30); s = JSON.stringify(input); }
+    if (s.length > 100_000) { input.history.before.byTopic = input.history.before.byTopic.slice(0, 200); input.history.last30Days.byTopic = input.history.last30Days.byTopic.slice(0, 200); s = JSON.stringify(input); }
     if (s.length > 100_000) input.mock.questions = input.mock.questions.slice(0, 150);
     return input;
   }

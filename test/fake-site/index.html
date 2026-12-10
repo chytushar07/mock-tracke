@@ -1,0 +1,69 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Fake SimCAT 01</title>
+<style>
+body{font-family:sans-serif;margin:0}#top{background:#234;color:#fff;padding:8px}#section-tabs span{padding:4px 10px;margin-right:4px;border:1px solid #889}
+#section-tabs .active{background:#fff;color:#234}#wrap{display:flex}#passage{width:40%;padding:12px;border-right:1px solid #ccc;max-height:80vh;overflow:auto}
+#question{flex:1;padding:12px}.opt{display:block;padding:8px;margin:6px 0;border:1px solid #ddd}#palette button{width:34px;margin:2px}
+#q-label.marked::after{content:" (marked)";color:purple}#done{display:none;padding:20px}
+</style></head>
+<body>
+<div id="top"><span id="mock-name">Fake SimCAT 01</span> — <span id="section-tabs"></span> <span id="timer"></span></div>
+<div id="wrap">
+  <div id="passage"></div>
+  <div id="question">
+    <div id="q-label"></div>
+    <div id="q-stem"></div>
+    <div id="figure"></div>
+    <div id="options"></div>
+    <div id="tita-box" style="display:none">Your answer: <input id="tita" type="text" autocomplete="off"></div>
+    <div style="margin-top:12px">
+      <button id="mark">Mark for Review &amp; Next</button>
+      <button id="clear">Clear Response</button>
+      <button id="next">Save &amp; Next</button>
+      <button id="submit-section">Submit Section</button>
+    </div>
+    <div id="palette"></div>
+  </div>
+</div>
+<div id="done">Test submitted. <a id="review-link" href="review.html">View solutions</a></div>
+<script>
+// Deterministic fake CAT. URL: ?sections=VARC,DILR,QA&n=6&tita=2&fig=1
+const P = new URLSearchParams(location.search);
+const SECTIONS = (P.get('sections') || 'VARC,DILR,QA').split(',');
+const N = +(P.get('n') || 6), TITA = +(P.get('tita') || 2), FIG = P.get('fig') === '1';
+const svg = (k) => 'data:image/svg+xml;base64,' + btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160"><rect width="300" height="160" fill="#eef"/><circle cx="${60 + k * 20}" cy="80" r="40" fill="#46a"/><text x="160" y="90" font-size="20">Fig ${k}</text></svg>`);
+const Q = {}; for (const s of SECTIONS) Q[s] = Array.from({ length: N }, (_, i) => ({
+  stem: `${s} question ${i + 1}: If a shop sells ₹${(i + 1) * 120} worth of goods and √${i + 2} ≈ ${Math.sqrt(i + 2).toFixed(2)}, find x (π ≈ 3.14). प्रश्न ${i + 1}.`,
+  tita: i >= N - TITA, options: ['A) ' + (i + 10), 'B) ' + (i + 20), 'C) ' + (i + 30), 'D) ' + (i + 40)], answer: i % 4, titaAnswer: String((i + 1) * 7), fig: FIG && i === 0,
+}));
+const A = {}, M = {}; for (const s of SECTIONS) { A[s] = {}; M[s] = {}; }
+let sec = 0, cur = 0;
+const $ = (id) => document.getElementById(id);
+function render() {
+  const s = SECTIONS[sec], q = Q[s][cur];
+  $('section-tabs').innerHTML = SECTIONS.map((x, k) => `<span class="${k === sec ? 'active' : ''}">${x}</span>`).join('');
+  $('passage').textContent = s === 'VARC' ? 'Passage. ' + 'The reading passage discusses how markets, memory and attention interact over long periods of time. '.repeat(12) : '';
+  $('q-label').textContent = `Question No. ${cur + 1}`;
+  $('q-label').className = M[s][cur] ? 'marked' : '';
+  $('q-stem').textContent = q.stem;
+  $('figure').innerHTML = q.fig ? `<img src="${svg(cur)}" width="300" height="160" alt="figure">` : '';
+  $('options').innerHTML = q.tita ? '' : q.options.map((o, k) => `<label class="opt"><input type="radio" name="ans" value="${k}" ${A[s][cur] === k ? 'checked' : ''}> ${o}</label>`).join('');
+  $('tita-box').style.display = q.tita ? '' : 'none';
+  $('tita').value = q.tita ? (A[s][cur] ?? '') : '';
+  $('palette').innerHTML = Q[s].map((_, k) => `<button data-k="${k}">${k + 1}</button>`).join('');
+}
+document.addEventListener('change', (e) => { if (e.target.name === 'ans') A[SECTIONS[sec]][cur] = +e.target.value; });
+$('tita').addEventListener('input', (e) => { const v = e.target.value; if (v === '') delete A[SECTIONS[sec]][cur]; else A[SECTIONS[sec]][cur] = v; });
+$('next').onclick = () => { cur = Math.min(N - 1, cur + 1); render(); };
+$('mark').onclick = () => { M[SECTIONS[sec]][cur] = !M[SECTIONS[sec]][cur]; $('q-label').className = M[SECTIONS[sec]][cur] ? 'marked' : ''; };
+$('clear').onclick = () => { delete A[SECTIONS[sec]][cur]; render(); };
+$('palette').onclick = (e) => { const k = e.target.dataset?.k; if (k != null) { cur = +k; render(); } };
+$('submit-section').onclick = () => {
+  if (sec < SECTIONS.length - 1) { sec++; cur = 0; render(); return; }
+  localStorage.setItem('fake-last', JSON.stringify({ A, sections: SECTIONS, n: N, tita: TITA }));
+  $('wrap').style.display = 'none'; $('done').style.display = 'block';
+};
+window.__fake = { Q, A, get sec() { return sec; }, get cur() { return cur; } };
+render();
+</script>
+</body></html>
