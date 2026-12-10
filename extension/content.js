@@ -301,10 +301,11 @@
     const W = Math.ceil(el.getBoundingClientRect().width), H = Math.ceil(Math.max(el.scrollHeight, el.getBoundingClientRect().height)) + 40;
     clone.setAttribute('style', clone.getAttribute('style') + `;width:${W}px;margin:0;background-color:#fff`);
     const xml = new XMLSerializer().serializeToString(clone);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" style="background:#fff;padding:12px;box-sizing:border-box;width:${W}px">${xml.replace(/^<([a-z0-9-]+)\s/i, '<$1 ')}</div></foreignObject></svg>`;
+    const W2 = W + 24;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W2}" height="${H}"><foreignObject x="0" y="0" width="${W2}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" style="background:#fff;padding:12px;box-sizing:border-box;width:${W2}px">${xml.replace(/^<([a-z0-9-]+)\s/i, '<$1 ')}</div></foreignObject></svg>`;
     const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); await img.decode();
-    const k2 = Math.min(1.5, 1400 / W);
-    const cv = document.createElement('canvas'); cv.width = Math.round(W * k2); cv.height = Math.round(H * k2);
+    const k2 = Math.min(1.5, 1400 / W2);
+    const cv = document.createElement('canvas'); cv.width = Math.round(W2 * k2); cv.height = Math.round(H * k2);
     const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
     // trim the empty space left below the content
     const data = g.getImageData(0, 0, cv.width, cv.height).data; let last = cv.height - 1;
@@ -513,7 +514,7 @@
   document.addEventListener('visibilitychange', () => (document.hidden ? lost() : gained()));
   // frame removed / page closed / reload: flush and tell the service worker; it ends the section
   // unless the same page comes back within 20 s (a reload resumes the same section)
-  addEventListener('pagehide', () => { if (S) { flush(); send({ type: 'detached', sid: S.sid }); } });
+  addEventListener('pagehide', () => { if (S) { flush(); send({ type: 'detached', sid: S.sid, graceMs: AD.continueAcrossPages ? 90000 : 20000 }); } });
 
   // ---------------- on-page indicator: you always know whether it's recording ----------------
   const ui = (() => {
@@ -570,7 +571,7 @@
   // solutions pages are captured automatically (once per page) when they show >= 3 answer keys
   let reviewSent = false;
   const autoReview = () => {
-    if (S || reviewSent) return;
+    if (S || reviewSent || AD.answerAttr) return;
     try {
       const items = captureReview();
       if (items.filter((i) => i.correct != null).length >= 3) {

@@ -174,7 +174,8 @@ test('GMAT Club style: question per page, facts from text, one session, question
   await page.click('#next'); await wait(2500);
   await wait(1000); // q2 opens with C already ticked by the site (an old attempt)
   await page.locator('.gc-q-option').nth(3).click(); await wait(2500);
-  await page.goto('about:blank'); // leave the question pages: the session ends ~20 s later
+  await page.goto('about:blank'); await wait(3000); // leave the question pages (the real grace period is 90 s; end it now)
+  await sw.evaluate(async () => { for (const h of await self.__mt.headers()) if (h.status === 'recording') await self.__mt.finalize(h.sid, 'page-closed'); });
   await waitFor(async () => (await decodedAll(downloads, true)).length >= 3, 60000); await wait(1500);
   const ds = await decodedAll(downloads, true);
   const sec = ds.filter((d) => d.kind === 'session'); const qs = ds.filter((d) => d.kind === 'question');
@@ -199,6 +200,9 @@ test('GMAT Club style: question per page, facts from text, one session, question
   assert.match(idx.at(-1).file, /^MockTracker\/\d{4}\/\d{2}\/[^/]+_GMAT-Club-practice_Verbal_[0-9a-f]{8}\.png$/);
   const html = fs.readdirSync(downloads).map((f) => path.join(downloads, f)).map((f) => fs.readFileSync(f, 'utf8')).find((t) => t.startsWith('<!DOCTYPE html'));
   assert.ok(html, 'section review page saved'); assert.match(html, /Show answer/); assert.match(html, /Correct answer: <b>D<\/b>/); assert.match(html, /<img src="Q1\.png"/); assert.match(html, /Reading before first answer/);
+  assert.match(html, /open question<\/a>/, 'link to the question shown on every card');
+  const linksTxt = fs.readdirSync(downloads).map((f) => fs.readFileSync(path.join(downloads, f), 'utf8')).find((t) => /^Q1\t/.test(t));
+  assert.ok(linksTxt && /gc\/q1\.html/.test(linksTxt), 'links.txt saved');
   assert.match(html, /<details class="answer">[\s\S]*?<img src="Q1-answer\.png"/, 'picture of the revealed answer sits behind "Show answer"');
   await ctx.close();
 });
@@ -228,12 +232,13 @@ test('Pause really stops (no auto-restart), Start resumes; the switch survives a
 });
 
 test('screenshot waits until the question is scrolled into view, and is cropped to it', async () => {
-  const { ctx, downloads } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
+  const { ctx, downloads, sw } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
   const page = await ctx.newPage();
   await page.goto('http://gmatclub.com:8765/gc/q3.html'); await wait(2500); // question is below a tall banner
   await page.mouse.wheel(0, 1500); await wait(2500);
   await page.locator('.gc-q-option').nth(0).click(); await wait(1500);
-  await page.goto('about:blank');
+  await page.goto('about:blank'); await wait(3000);
+  await sw.evaluate(async () => { for (const h of await self.__mt.headers()) if (h.status === 'recording') await self.__mt.finalize(h.sid, 'page-closed'); });
   await waitFor(async () => (await decodedAll(downloads, true)).some((d) => d.kind === 'question'), 60000); await wait(1000);
   const q = (await decodedAll(downloads, true)).find((d) => d.kind === 'question');
   const file = fs.readdirSync(downloads).map((f) => path.join(downloads, f)).find((f) => { const b = fs.readFileSync(f); return b[0] === 137 && b.includes(Buffer.from('mkQn')); });

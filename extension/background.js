@@ -149,7 +149,7 @@ function sectionPage(meta, questions, rows, imgNames, answerNames = new Map()) {
     const facts = [['Result', state], ['Your answer', ansL(m.final)], ['Time', mmssB(m.timeMs)], ['Reading before first answer', mmssB(m.readMs)], ['Answer path', (m.trail || []).map(ansL).join(' → ') || '—'], ['Answer changes', m.changes ?? 0], ['Visits', m.visits ?? 0], ['Options hovered', (m.hoverOpts || []).map(ansL).join(', ') || '—'], ['Away from the window', mmssB(m.focusLostMs)], ['Idle', mmssB(m.idleMs)], ['Marked for review', m.marked ? 'yes' : 'no'], ['Last time on this site', q.previous || '—'], ['Patterns', (m.patterns || []).join(', ') || '—']];
     return `<article id="q${escH(q.label)}" class="${state === 'Right' ? 'ok' : state === 'Wrong' ? 'bad' : ''}">
 <h2>Q${escH(q.label)} <span class="pill">${escH(state)}</span></h2>
-<p class="tags">${escH([q.topic, q.subtopic, q.difficulty, q.level].filter(Boolean).join(' · '))}</p>
+<p class="tags">${escH([q.topic, q.subtopic, q.difficulty, q.level].filter(Boolean).join(' · '))}${/^https?:\/\//.test(q.url || '') ? ` · <a href="${escH(q.url.replace(/#.*$/, ''))}" target="_blank" rel="noopener">open question</a>` : ''}</p>
 ${imgNames.has(q.i) ? `<img src="${escH(imgNames.get(q.i))}" alt="Question ${escH(q.label)} as it looked">` : ''}
 ${q.stem ? `<details><summary>Question text</summary><p class="stem">${escH(q.stem)}</p></details>` : ''}
 ${opts ? `<ol class="opts">${opts.replace(/class="([^"]*)key([^"]*)"/g, 'class="$1$2" data-key')}</ol>` : ''}
@@ -195,7 +195,10 @@ async function saveQuestionImages(meta, questions, events) {
   await dropShots(shots);
   try { // the section's own review page, in the same folder as its question images
     const html = sectionPage(meta, questions, rows, imgNames, answerNames);
-    const page = fileName(meta).replace(/\.png$/, '') + '/index.html';
+    const folder = fileName(meta).replace(/\.png$/, '');
+    const links = questions.filter((q) => /^https?:\/\//.test(q.url || '')).map((q) => `Q${q.label}\t${(q.title || q.stem || '').replace(/\s+/g, ' ').slice(0, 90)}\t${q.url.replace(/#.*$/, '')}`);
+    if (links.length) await quietDownload({ url: 'data:text/plain;base64,' + btoa(unescape(encodeURIComponent(links.join('\r\n') + '\r\n'))), filename: folder + '/links.txt', conflictAction: 'overwrite', saveAs: false });
+    const page = folder + '/index.html';
     await quietDownload({ url: 'data:text/html;base64,' + btoa(unescape(encodeURIComponent(html))), filename: page, conflictAction: 'overwrite', saveAs: false });
   } catch (e) { log({ level: 'warn', kind: 'question', msg: 'Section page failed: ' + e.message }); }
   return n;
@@ -325,7 +328,7 @@ async function sweep(startup = false) {
       continue;
     }
     if (h.status !== 'recording') continue;
-    if (h.detachedAt && Date.now() - h.detachedAt > 30000) { await checkDetached(h.sid); continue; }
+    if (h.detachedAt && Date.now() - h.detachedAt > 100000) { await checkDetached(h.sid); continue; }
     let tabAlive = true; try { await chrome.tabs.get(h.tabId); } catch { tabAlive = false; }
     if (!tabAlive && Date.now() - h.lastActivity > 5000) await finalize(h.sid, 'tab-closed');
     else if (Date.now() - h.lastActivity > IDLE_END_MS) await finalize(h.sid, 'idle');
@@ -373,6 +376,7 @@ async function onReview(msg) {
   }
   const patches = [];
   for (const it of msg.items) {
+    if (it.correct == null) continue;
     const L = best.labels[String(it.label)]; if (!L) continue;
     const set = {}; const a = normAns(it.correct, L.type);
     if (a !== null) set.answer = a;
@@ -380,6 +384,7 @@ async function onReview(msg) {
     if (it.solution) set.solution = it.solution;
     patches.push({ sid: best.sid, q: L.i, set });
   }
+  if (!patches.length) return { ok: false, error: 'No answers found on this page' };
   const meta = { exam: best.exam, platform: best.platform, mock: best.mock, section: best.section, startUtc: new Date().toISOString(), tzOffsetMin: -new Date().getTimezoneOffset(), kind: 'review' };
   const bytes = await encodeReview({ meta, targets: [best.sid], patches });
   const filename = fileName({ ...meta, sid: crypto.randomUUID() });
@@ -422,9 +427,9 @@ async function onDiag(msg) {
   log({ level: 'warn', kind: 'diag', msg: `Page outline saved for ${msg.host} (${msg.reason}). Drop the MockTracker folder into the website to report it.` });
   return { ok: true };
 }
-async function onDetached(sid) {
+async function onDetached(sid, graceMs = 20000) {
   await serial(async () => { const k = `j:${sid}`; const h = (await store.get(k))[k]; if (h && h.status === 'recording') { h.detachedAt = Date.now(); await store.set({ [k]: h }); } });
-  setTimeout(() => checkDetached(sid), 20000);
+  setTimeout(() => checkDetached(sid), graceMs);
   return { ok: true };
 }
 async function checkDetached(sid) {
@@ -458,7 +463,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     : msg?.type === 'frameLabel' ? (tabId != null ? chrome.tabs.sendMessage(tabId, { type: 'sharedLabel', text: msg.text, num: msg.num, section: msg.section }).catch(() => {}) : Promise.resolve()).then(() => ({ ok: true }))
     : msg?.type === 'diag' ? onDiag(msg)
     : msg?.type === 'resume' ? resume(msg, tabId)
-    : msg?.type === 'detached' ? onDetached(msg.sid)
+    : msg?.type === 'detached' ? onDetached(msg.sid, msg.graceMs)
     : msg?.type === 'shot' ? onShot(msg, sender)
     : msg?.type === 'log' ? log({ level: msg.level || 'info', kind: msg.kind || 'content', host: msg.host, msg: msg.msg }, msg.level === 'error' ? 'e:' + msg.msg : null).then(() => ({ ok: true }))
     : msg?.type === 'resave' ? resaveAll()
