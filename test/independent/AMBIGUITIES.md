@@ -31,3 +31,18 @@ Each item gives the interpretation the tests in this folder assume. If the build
 27. **Sync vs async:** the spec says "async functions return Promises" but not which ones are async (SHA-256 in the browser is async). Tests `await` every call.
 28. **Figures > 200 KB at codec level:** it is unclear whether the codec enforces the limit or only the extension does. The tests only check that ≤ 200 KB figures round-trip.
 29. **Memory "bounded":** no number is given. Tests use < 400 MB heap growth for 2,000 sessions and < 1 GB peak.
+
+## Round 2 (SPEC §8.1)
+
+30. **Where the passage lives.** §2's question schema has no `passage` field; tests put it on the question object (`questions[i].passage`) at encode time.
+31. **Short passages and `set`.** §8.1 says questions sharing a passage get the same `set`, but gives no minimum length. The implementation seems to return `set: null` for a shared passage under 200 chars (for example a "Directions:" line). Tests only require that the same short passage gives an equal value (null allowed) and that it never shares a set with a different, long passage. Is the same passage in another session or section the same set? Tests assume yes.
+32. **claude-strong vs claude.** Only "user is never replaced by non-user" is stated. Tests accept either outcome for claude-strong followed by claude, but `lowConfidence` must match the label that was kept. Tests assume the later label wins for claude→claude-strong, claude→claude and user→user.
+33. **Label with no `confidence`.** Tests read "`confidence < below`" literally: a claude label without confidence is not low-confidence. (Verdicts state "missing counts as 1"; labels don't.)
+34. **lowConfidence item shape.** "fps whose label…" could mean strings or objects. Tests accept both (`x.fp ?? x`).
+35. **"Not yet verified".** Tests assume that any verdict (agree/disagree/unsure, at any confidence) removes the fp from `toVerify`.
+36. **toVerify for an fp seen several times.** Which session's `yours`/`key` is reported isn't stated. Tests check it only when exactly one session is wrong.
+37. **`disputed` count unit.** Questions or fingerprints? This only differs when a disputed fp appears in several sessions, and the tests avoid that case.
+38. **Topic with zero judged questions.** The formula gives `smoothed = (0 + 5p)/5 = p` and `priority = 0`. Tests require exactly that. `accuracy` (0/0) may be null in byTopic and in the row. What happens when the exam-section itself has no judged questions (p undefined) is unspecified and untested.
+39. **"sorted by priority".** The direction isn't stated. Tests assume descending (most marks lost first). Tie order is untested. Rows are assumed to carry the `byTopic` key, and `n` is assumed to count all questions in the topic, including unattempted ones.
+40. **Rounding.** Tests allow ±0.006 on smoothed/priority and accept accuracy as a 0..1 fraction or a percentage.
+41. **last 30 days vs before.** Whether `p` and `priority` inside each time-window table use that window's data or all-time data is unspecified. Tests keep every session inside the last 30 days.

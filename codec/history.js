@@ -123,7 +123,8 @@ export class History {
       if (!l || !l.fp) continue;
       const old = this.labels.get(l.fp);
       const source = l.source || 'claude';
-      if (old?.source === 'user' && source !== 'user') continue;
+      const rank = { claude: 1, 'claude-strong': 2, user: 3 };
+      if (old && (rank[old.source] || 1) > (rank[source] || 1)) continue; // a weaker source never replaces a stronger one
       this.labels.set(l.fp, { topic: l.topic ?? null, subtopic: l.subtopic ?? null, difficulty: l.difficulty ?? null, confidence: Number.isFinite(l.confidence) ? l.confidence : null, source });
     }
   }
@@ -170,8 +171,8 @@ export class History {
     // shrink small samples toward the section average, then rank by estimated marks lost
     for (const [k, v] of Object.entries(topics)) {
       const raw = byTopic[k]; const [ex, sec] = k.split('|'); const prior = sections[`${ex}|${sec}`]?.accuracy ?? 0.5;
-      v.smoothed = raw.judged ? +((raw.correct + SHRINK_K * prior) / (raw.judged + SHRINK_K)).toFixed(3) : null;
-      v.priority = v.smoothed == null ? 0 : +((1 - v.smoothed) * raw.judged).toFixed(2);
+      v.smoothed = +((raw.correct + SHRINK_K * prior) / (raw.judged + SHRINK_K)).toFixed(3); // no judged questions -> the section average
+      v.priority = +((1 - v.smoothed) * raw.judged).toFixed(2);
       v.lowData = raw.judged < 8;
     }
     return { byTopic: topics, byPattern, byExamSection: sections, trend: fin(trend), disputed };
