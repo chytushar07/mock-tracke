@@ -252,12 +252,14 @@
   }
   // screenshots: when a question first appears, then when the student scrolls a screen further (max 3 per question)
   const shotCount = new Map(); let lastShotY = 0;
+  const revealed = new Set(); // questions whose answer may now be visible on the page
   function takeShot(i, delay = 900) {
     if (!S || !IS_TOP && window.innerHeight < 300) return;
+    if (revealed.has(i)) return;
     const n = shotCount.get(i) || 0; if (n >= 3) return;
     shotCount.set(i, n + 1); lastShotY = scrollY; const sid = S.sid;
     setTimeout(async () => {
-      if (!(S && S.sid === sid && S.cur === i && !document.hidden)) return;
+      if (!(S && S.sid === sid && S.cur === i && !document.hidden) || revealed.has(i)) return;
       ui.hideFor(true); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       // crop to the question itself (not ads, headers or sidebars); full screen if it can't be found
       const el = (S.qEl && S.qEl.isConnected && S.qEl) || (AD.question && q1(AD.question)) || null;
@@ -267,7 +269,7 @@
         const x0 = Math.max(0, b.left - pad), y0 = Math.max(0, b.top - pad), x1 = Math.min(innerWidth, b.right + pad), y1 = Math.min(innerHeight, b.bottom + pad);
         if (x1 - x0 > 200 && y1 - y0 > 120) rect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0, vw: innerWidth, vh: innerHeight };
       }
-      await Promise.race([send({ type: 'shot', sid, i, k: n, rect }), new Promise((r) => setTimeout(r, 3000))]);
+      await Promise.race([send({ type: 'shot', sid, i, k: n, rect }), new Promise((r) => setTimeout(r, 8000))]);
       ui.hideFor(false);
     }, delay);
   }
@@ -378,7 +380,9 @@
     if (!S) return;
     const b = e.target.closest?.('button, a, input[type=submit], input[type=button], [role=button]');
     if (!b) return;
+    if (S.cur !== null && /show\s*answer|solution|explanation/i.test(txt(b) || b.value || '')) revealed.add(S.cur);
     const isSubmit = (AD.submit && b.matches(AD.submit)) || SUBMIT_RE.test(txt(b) || b.value || '');
+    if (isSubmit && S.cur !== null) revealed.add(S.cur);
     if (isSubmit) { push(EV.SUBMIT, S.cur); if (!AD.noSubmitEnd) { S.submitAt = now(); S.lastEvent = S.submitAt; } }
   }, true);
   addEventListener('scroll', () => { if (S && S.cur !== null && Math.abs(scrollY - lastShotY) > innerHeight * 0.6) { clearTimeout(S.shotTimer); const i = S.cur; S.shotTimer = setTimeout(() => takeShot(i, 0), 700); } }, { passive: true });
