@@ -240,3 +240,13 @@ test('screenshot waits until the question is scrolled into view, and is cropped 
   const b = fs.readFileSync(file); const w = b.readUInt32BE(16), h = b.readUInt32BE(20);
   assert.ok(h < 700, `cropped to the question, not the whole window (height ${h})`); assert.ok(w <= 1000);
 });
+
+test('GMAT Club pages that are not questions (e.g. Decision Tracker) are never recorded', async () => {
+  const { ctx, downloads, sw } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
+  const page = await ctx.newPage();
+  await page.goto('http://gmatclub.com:8765/gc/tracker.html'); await wait(4000);
+  await page.fill('input', 'Harvard'); await wait(2500);
+  const rec = await sw.evaluate(async () => (await self.__mt.headers()).length);
+  await ctx.close();
+  assert.equal(rec, 0); assert.equal(listPngs(downloads).length, 0);
+});

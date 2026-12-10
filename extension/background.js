@@ -247,6 +247,11 @@ async function finalize(sid, reason, recovered = false) {
     const questions = [...qs.values()].sort((a, b) => a.i - b.i);
     if (!questions.length && !events.some((e) => e.type === 1)) { await cleanup(sid, seqs); return; }
     const answered = events.some((e) => e.type === 3 || e.type === 5);
+    const looksLikeQuestions = questions.some((q) => (q.options || []).length >= 2 || q.type === 'tita' || (q.stem || '').length > 40);
+    if (!looksLikeQuestions && reason !== 'manual') { // e.g. a page with a text box that was mistaken for a question
+      log({ kind: 'skip', msg: `Not saved: ${h.meta?.url || 'a page'} had no real question on it` });
+      const shots0 = await shotsFor(sid); await dropShots(shots0); await cleanup(sid, seqs); return;
+    }
     const spanMs = Math.max(0, ...events.map((e) => e.t || 0));
     if (!answered && spanMs < 60000 && reason !== 'manual') {
       log({ kind: 'skip', msg: `Not saved: ${h.meta?.section || 'a page'} was only viewed for ${Math.round(spanMs / 1000)} s with no answer` });

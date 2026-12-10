@@ -139,6 +139,7 @@
   const pageTitle = () => (document.title || '').replace(/\s*[:|\-–]\s*(GMAT Club.*|GMAT Forum.*)$/i, '').trim().slice(0, 80);
   function readState() {
     let label = findLabel();
+    if (AD.question && !q1(AD.question)) return { label: null, opt: { els: [], sel: -1 }, tita: null, scope: null, marked: null, facts: null, section: '' };
     if (AD.labelFromTitle) label = pageTitle() ? { el: null, text: pageTitle(), num: null } : null;
     if (!label && shared && Date.now() - shared.at < 5000) label = { el: null, text: shared.text, num: shared.num, shared: true };
     const container = AD.question ? q1(AD.question) : null;
@@ -312,7 +313,7 @@
     if (st.label && !st.label.shared && !st.opt.els.length && !st.tita && (st.label.text !== lastLabelText || t0 - lastLabelSent > 2000)) {
       lastLabelText = st.label.text; lastLabelSent = t0; send({ type: 'frameLabel', text: st.label.text, num: st.label.num, section: st.section });
     }
-    const ok = !!st.label && (st.opt.els.length >= 2 || !!st.tita);
+    const ok = !!st.label && (st.opt.els.length >= 2 || (!!st.tita && !st.label.shared));
     if (paused) { if (S) end('paused'); return; }
     if (!S) {
       seenOk = ok || (forced && (st.label || st.opt.els.length >= 2)) ? seenOk + 1 : 0;
