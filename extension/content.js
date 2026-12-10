@@ -119,7 +119,13 @@
         if (!f.difficulty) { const m = v.match(DIFF_RE); if (m) { f.difficulty = m[2].toLowerCase(); f.level = m[1].replace(/\s+/g, ''); const box = n.parentElement?.parentElement; const tags = txt(box).split(/[|\n]/).map((x) => x.trim()).filter((x) => x && !DIFF_RE.test(x) && x.length < 40); f.tags = tags.slice(0, 6); f.subtopic = tags[0] || null; } }
       }
     }
-    const body = txt(document.body).slice(0, 200000);
+    if (AD.answerAttr) { // e.g. GMAT Club: <div class="gc-q-item" data-official='{"1":{"s1":"B"}}'>
+      const v = q1(AD.answerAttr.sel)?.getAttribute(AD.answerAttr.attr) || '';
+      const m = v.match(/"([A-E])"/) || v.match(/\b([A-E])\b/);
+      if (m) { f.answer = m[1]; f.answerSource = 'official'; }
+    }
+    if (AD.previous) { const p = txt(q1(AD.previous)).match(/^(Correct|Incorrect|Wrong)[^.]*?last time/i); if (p) f.previous = /^correct/i.test(p[1]) ? 'right' : 'wrong'; }
+    const body = f.answer ? '' : txt(document.body).slice(0, 200000);
     for (const src of AD.answerRegex || []) {
       let re; try { re = new RegExp(src, 'g'); } catch { continue; } // case-sensitive: answer letters are capitals
       const votes = {}; for (const m of body.matchAll(re)) { const L = (m[1] || '').toUpperCase(); if (/^[A-E]$/.test(L)) votes[L] = (votes[L] || 0) + 1; }
@@ -204,7 +210,7 @@
     const sid = r?.sid || uuid();
     S = { sid, t0: r?.t0 ?? now(), lastT: 0, seq: r?.nextSeq ?? 0, section: r?.section || section, cur: null, curLabel: null, sel: new Map(), tita: new Map(), marked: new Map(), idx: new Map(), qs: new Map(), dirty: new Set(), strings: [], newStrings: [], submitAt: null, noLabelSince: null, lastEvent: now(), hover: null, lastCursor: 0, lastScroll: 0,
       buf: { events: [], cursor: [] },
-      meta: r?.meta || { sid, exam: inferExam(section), platform: host, mock: (AD.mock ? txt(q1(AD.mock)) : '') || document.title.slice(0, 80), section, startUtc: new Date(now()).toISOString(), tzOffsetMin: -new Date().getTimezoneOffset(), adapter: AD.id, url } };
+      meta: r?.meta || { sid, exam: inferExam(section), platform: host, mock: AD.mockName || (AD.mock ? txt(q1(AD.mock)) : '') || document.title.slice(0, 80), section, startUtc: new Date(now()).toISOString(), tzOffsetMin: -new Date().getTimezoneOffset(), adapter: AD.id, url } };
     S.meta.diag = { cfg: cfg.version ?? null, frame: IS_TOP ? 'top' : 'child', tickErrors: 0, resumed: (S.meta.diag?.resumed || 0) + (r?.sid ? 1 : 0) };
     if (r?.idx) for (const [k, v] of Object.entries(r.idx)) S.idx.set(k, v);
     if (r?.sid) { S.lastT = Math.max(0, now() - S.t0); S.strings = new Array(r.stringsCount || 0).fill(null); send({ type: 'log', kind: 'resume', host, msg: `Resumed section ${S.section || ''} (${sid.slice(0, 8)}) after a reload` }); }
@@ -231,13 +237,13 @@
 
   function enterQuestion(st) {
     const i = qIndex(st.label); S.cur = i; S.curLabel = st.label.text;
-    push(EV.Q_ENTER, i);
+    push(EV.Q_ENTER, i); S.enterAt = now();
     enterQuestionContent(st, i);
   }
   function applyFacts(st, i) {
     const f = st.facts; if (!f || !S) return;
     const q = S.qs.get(i) || {}; const set = {};
-    for (const k of ['topic', 'subtopic', 'difficulty', 'tags', 'level']) if (f[k] != null && JSON.stringify(q[k]) !== JSON.stringify(f[k])) set[k] = f[k];
+    for (const k of ['topic', 'subtopic', 'difficulty', 'tags', 'level', 'previous']) if (f[k] != null && JSON.stringify(q[k]) !== JSON.stringify(f[k])) set[k] = f[k];
     if (f.answer && q.answer == null) { set.answer = st.opt.els.length ? 'ABCDE'.indexOf(f.answer) : f.answer; set.answerSource = f.answerSource; }
     if (Object.keys(set).length) upsertQ(i, set);
   }
@@ -257,6 +263,10 @@
       const optTexts = st.opt.els.map((e) => txt(e).slice(0, 2000));
       let stem = AD.stem ? txt(q1(AD.stem)) : txt(scope);
       for (const o of optTexts) if (o) stem = stem.replace(o, '');
+      for (let x = scope?.parentElement, k = 0; !AD.stem && x && k < 4 && stem.replace(/\s+/g, ' ').length < 80; x = x.parentElement, k++) {
+        let t2 = txt(x); for (const o of optTexts) if (o) t2 = t2.replace(o, '');
+        if (t2.length < 20000) stem = t2;
+      }
       stem = stem.replace(st.label.text, '').trim().slice(0, 20000);
       const key = st.label.num != null ? 'n' + st.label.num : 't' + st.label.text;
       upsertQ(i, { key, title: st.label.num != null ? undefined : st.label.text, url: location.href.slice(0, 300), label: st.label.num != null ? String(st.label.num) : String(i - 999), type: st.opt.els.length ? 'mcq' : st.tita ? 'tita' : 'unknown', stem, options: optTexts }); // final only comes from answer events (keeps it across a resume)
@@ -305,7 +315,10 @@
     if (qq && qq.type === 'unknown' && (st.opt.els.length || st.tita)) { qq.stem = ''; enterQuestionContent(st, i); }
     if (st.opt.els.length) {
       const prev = S.sel.has(i) ? S.sel.get(i) : -1;
-      if (st.opt.sel !== prev) {
+      if (st.opt.sel !== prev && prev === -1 && st.opt.sel !== -1 && !S.sel.has(i) && lastUserAct < S.enterAt) {
+        // the page restored an earlier answer before the student touched anything: remember it, don't count it
+        S.sel.set(i, st.opt.sel); upsertQ(i, { prefilled: st.opt.sel });
+      } else if (st.opt.sel !== prev) {
         if (st.opt.sel === -1) push(EV.CLEAR, i); else push(EV.SELECT, i, st.opt.sel);
         S.sel.set(i, st.opt.sel); upsertQ(i, { final: st.opt.sel === -1 ? null : st.opt.sel });
         if (S.submitAt) S.submitAt = null;
@@ -338,6 +351,8 @@
     if (S.hover && S.hover.k !== k) { if (t - S.hover.since >= 300) S.buf.events.push({ t: S.hover.t, type: EV.HOVER_OPT, q: S.cur ?? -1, arg: S.hover.k }); S.hover = null; }
     if (k >= 0 && !S.hover) S.hover = { k, since: t, t: T() };
   }, { passive: true, capture: true });
+  let lastUserAct = 0; // last click/key: tells a real answer apart from one the page pre-filled
+  for (const ev of ['keydown', 'mousedown', 'touchstart']) addEventListener(ev, () => { lastUserAct = now(); }, { passive: true, capture: true });
   for (const ev of ['keydown', 'mousedown', 'wheel', 'touchstart']) addEventListener(ev, () => { onInput(); setTimeout(tick, 60); }, { passive: true, capture: true });
   addEventListener('input', () => setTimeout(tick, 60), true);
   addEventListener('change', () => setTimeout(tick, 60), true);

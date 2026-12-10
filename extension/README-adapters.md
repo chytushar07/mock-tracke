@@ -22,6 +22,9 @@
 | `continueAcrossPages` | consecutive question pages on this host form one session |
 | `noSubmitEnd` | Submit answers a single question and does not end the session |
 | `answerRegex` | regex strings; group 1 = answer letter. `Official…` patterns are trusted at once, others need 2 matching votes |
+| `answerAttr` | `{sel, attr}`: attribute holding the official answer, e.g. GMAT Club `.gc-q-item[data-official]` |
+| `previous` | element saying "Correct/Wrong last time" (the site's own history) |
+| `mockName` | fixed session name, e.g. "GMAT Club practice" |
 | `review` | solutions page: `item` (one per question), `label`, `correct`, `yours`, `time`, `solution` |
 
 Rules: keep JSON valid (CI parses it), test with a page outline from `diagnostics/` as a fixture, and never remove a site from `softGuard`/`extraHardGuard` without the owner's say-so.

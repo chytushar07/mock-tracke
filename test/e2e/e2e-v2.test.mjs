@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import path from 'node:path';
 import { serve, launch, listPngs } from './harness.mjs';
-import { decode } from '../../codec/mtpng.js';
+import { decode, EV } from '../../codec/mtpng.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let srv;
@@ -166,11 +166,12 @@ test('GMAT Club style: question per page, facts from text, one session, question
   const { ctx, downloads } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
   const page = await ctx.newPage();
   await page.goto('http://gmatclub.com:8765/gc/q1.html'); await wait(2500);
-  await page.locator('.opt').nth(1).click(); await wait(600);
-  await page.click('#submit'); await page.click('#show'); await wait(2500);
+  await page.locator('.gc-q-option').nth(1).click(); await wait(600);
+  await page.click('#submit'); await wait(2500);
   await page.mouse.wheel(0, 700); await wait(2500);
   await page.click('#next'); await wait(2500);
-  await page.locator('.opt').nth(3).click(); await wait(2500);
+  await wait(1000); // q2 opens with C already ticked by the site (an old attempt)
+  await page.locator('.gc-q-option').nth(3).click(); await wait(2500);
   await page.goto('about:blank'); // leave the question pages: the session ends ~20 s later
   await waitFor(async () => (await decodedAll(downloads, true)).length >= 3, 60000); await wait(1500);
   const ds = await decodedAll(downloads, true); await ctx.close();
@@ -182,7 +183,9 @@ test('GMAT Club style: question per page, facts from text, one session, question
   const q1 = s.questions[0];
   assert.equal(q1.topic, 'Critical Reasoning'); assert.equal(q1.subtopic, 'Assumption'); assert.equal(q1.difficulty, 'hard');
   assert.equal(q1.answer, 3); assert.equal(q1.answerSource, 'official'); assert.equal(q1.final, 1);
-  assert.equal(s.questions[1].final, 3);
+  assert.equal(s.questions[1].final, 3); assert.equal(s.questions[1].prefilled, 2, 'restored old answer is remembered, not counted');
+  assert.match(q1.stem, /^Editorialist: Some people argue/); assert.equal(q1.previous, 'right'); assert.equal(s.meta.mock, 'GMAT Club practice');
+  assert.ok(!s.events.some((e) => e.type === EV.SELECT && e.q === s.questions[1].i && e.arg === 2), 'no SELECT for the pre-filled answer');
   assert.equal(qs.length, 2, 'one image per question');
   for (const q of qs) assert.equal(q.qdata.meta.sid, s.meta.sid);
   const q1img = qs.find((q) => q.qdata.i === q1.i);
