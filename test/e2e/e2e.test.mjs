@@ -13,8 +13,9 @@ let srv;
 test.before(async () => { srv = await serve(); });
 test.after(() => srv.close());
 
-async function decodedAll(dir) { const out = []; for (const f of listPngs(dir)) out.push(await decode(new Uint8Array(fs.readFileSync(f)))); return out; }
-async function waitFiles(dir, n, ms = 20000) { const t = Date.now(); while (Date.now() - t < ms) { if (listPngs(dir).length >= n) { await wait(500); return; } await wait(300); } }
+// question images (one per question, v0.3) are checked separately; most tests look at section/review images
+async function decodedAll(dir, withQuestions = false) { const out = []; for (const f of listPngs(dir)) { const d = await decode(new Uint8Array(fs.readFileSync(f))); if (withQuestions || d.kind !== 'question') out.push(d); } return out; }
+async function waitFiles(dir, n, ms = 20000) { const t = Date.now(); while (Date.now() - t < ms) { if ((await decodedAll(dir).catch(() => [])).length >= n) { await wait(500); return; } await wait(300); } }
 const pick = (page, k) => page.locator('#options .opt').nth(k).click();
 const next = (page) => page.click('#next');
 

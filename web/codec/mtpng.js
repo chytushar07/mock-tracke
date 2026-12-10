@@ -5,7 +5,7 @@ import { computeMetrics } from './metrics.js';
 export { EV };
 
 const SIG = [137, 80, 78, 71, 13, 10, 26, 10];
-const MAGIC = 'MKT1', PIX_MAGIC = 'MKP1', VERSION = 1;
+const MAGIC = 'MKT1', PIX_MAGIC = 'MKP1', QMAGIC = 'MKQ1', VERSION = 1;
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 // ---------- primitives ----------
@@ -117,7 +117,13 @@ class Img {
 }
 async function encodePNG(img) {
   const { w, h, px } = img; const raw = new Uint8Array(h * (w * 3 + 1));
-  for (let y = 0; y < h; y++) { raw[y * (w * 3 + 1)] = 0; raw.set(px.subarray(y * w * 3, (y + 1) * w * 3), y * (w * 3 + 1) + 1); }
+  // filter 2 ("Up") on every row: much smaller files for page screenshots, still trivial to decode
+  for (let y = 0; y < h; y++) {
+    const o = y * (w * 3 + 1); raw[o] = 2;
+    const cur = px.subarray(y * w * 3, (y + 1) * w * 3);
+    if (y === 0) raw.set(cur, o + 1);
+    else { const prev = px.subarray((y - 1) * w * 3, y * w * 3); for (let i = 0; i < cur.length; i++) raw[o + 1 + i] = (cur[i] - prev[i]) & 255; }
+  }
   const ihdr = new Uint8Array(13); putU32(ihdr, 0, w); putU32(ihdr, 4, h); ihdr[8] = 8; ihdr[9] = 2;
   return [Uint8Array.from(SIG), chunk('IHDR', ihdr), chunk('IDAT', await deflate(raw))];
 }
@@ -298,6 +304,18 @@ export async function decode(bytes) {
     const sn = chunks.filter((c) => c.type === 'mkSn');
     if (sn.length > 1) res.errors.push({ code: 'DUPLICATE_PAYLOAD', message: 'More than one mkSn chunk; using the first valid one' });
     const rv = chunks.find((c) => c.type === 'mkRv');
+    const qn = chunks.find((c) => c.type === 'mkQn');
+    if (qn && qn.ok) {
+      const d = qn.data;
+      try {
+        if (dec.decode(d.subarray(0, 4)) !== QMAGIC) throw new Error('magic');
+        const body = await inflate(d.subarray(36));
+        if (!eqBytes(await sha256(body), d.subarray(4, 36))) { res.errors.push({ code: 'HASH_MISMATCH', message: 'Question payload hash mismatch' }); return res; }
+        const q = JSON.parse(dec.decode(body));
+        res.kind = 'question'; res.level = 'full'; res.meta = q.meta || null; res.qdata = q;
+        return res;
+      } catch (e) { res.errors.push({ code: 'NO_PAYLOAD', message: 'Unreadable question chunk: ' + e.message }); return res; }
+    }
     res.labels = await readLabels(chunks, res.errors);
     if (rv && rv.ok) {
       try {
@@ -345,6 +363,33 @@ export async function addLabels(bytes, { by = 'unknown', patches = [] } = {}) {
   return insertBeforeIEND(bytes, [chunk('mkLb', data)]);
 }
 
+/**
+ * One image per question: the picture is the page screenshot(s) the student saw, with a strip of
+ * numbers at the bottom; every detail for that question is stored inside (chunk mkQn).
+ * data = {meta:{sid, exam, platform, mock, section, startUtc, tzOffsetMin}, i, question, metrics, events}
+ * shot = {w, h, rgb} (RGB bytes) or null.
+ */
+export async function encodeQuestion(data, shot = null) {
+  const W = shot?.w || W_CARD, footer = 64;
+  const H = (shot?.h || 0) + footer;
+  const img = new Img(W, H, [255, 255, 255]);
+  if (shot) img.px.set(shot.rgb.subarray(0, shot.w * shot.h * 3), 0);
+  const m = data.metrics || {}, q = data.question || {};
+  const y0 = (shot?.h || 0);
+  img.rect(0, y0, W, footer, [27, 29, 38]);
+  const ans = (v) => (v == null || v === '' ? '-' : typeof v === 'number' ? 'ABCDEF'[v] ?? String(v) : String(v).slice(0, 8));
+  const state = m.final == null || m.final === '' ? 'SKIPPED' : m.correct === true ? 'RIGHT' : m.correct === false ? 'WRONG' : 'KEY PENDING';
+  const col = state === 'RIGHT' ? [90, 200, 120] : state === 'WRONG' ? [255, 110, 110] : [200, 200, 200];
+  img.text(12, y0 + 10, `Q${q.label ?? (data.i + 1)}  ${data.meta?.exam || ''} ${data.meta?.section || ''}  ${q.topic || ''}${q.difficulty ? '  ' + q.difficulty : ''}`.slice(0, Math.floor((W - 24) / 12)), [240, 240, 240], 2);
+  img.text(12, y0 + 36, `${state}  YOU ${ans(m.final)}  KEY ${ans(m.answer ?? q.answer)}  TIME ${fmtDur(m.timeMs)}  READ ${fmtDur(m.readMs)}  PATH ${(m.trail || []).map(ans).join('>') || '-'}`.slice(0, Math.floor((W - 24) / 12)), col, 2);
+  const payload = { v: VERSION, kind: 'question', ...data, qid: `${data.meta?.sid}:${data.i}` };
+  const body = enc.encode(JSON.stringify(payload));
+  const z = await deflate(body);
+  const chunkData = new Uint8Array(4 + 32 + z.length);
+  chunkData.set(enc.encode(QMAGIC), 0); chunkData.set(await sha256(body), 4); chunkData.set(z, 36);
+  return assemble([...(await encodePNG(img)), chunk('mkQn', chunkData), chunk('IEND', new Uint8Array(0))]);
+}
+
 export async function encodeReview({ meta = {}, targets = [], patches = [] } = {}) {
   const m = { v: VERSION, kind: 'review', ...meta };
   if (!m.sid) m.sid = uuid();
@@ -363,7 +408,11 @@ export function fileName(meta = {}) {
   const p = (n) => String(n).padStart(2, '0');
   const Y = d.getUTCFullYear(), M = p(d.getUTCMonth() + 1);
   const stamp = `${Y}-${M}-${p(d.getUTCDate())}_${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
-  const kind = meta.kind === 'review' ? 'REVIEW' : clean(meta.exam || 'OTHER', 8);
+  const kind = meta.kind === 'review' ? 'REVIEW' : clean(meta.kind === 'question' ? (meta.exam || 'OTHER') : (meta.exam || 'OTHER'), 8);
+  if (meta.kind === 'question') {
+    const sid8q = clean(String(meta.sid || uuid()).replace(/-/g, ''), 8);
+    return `MockTracker/${Y}/${M}/questions/${stamp}_${kind}_${clean(meta.platform)}_${clean(meta.section)}_Q${clean(meta.label, 6)}_${sid8q}-${Number(meta.i) || 0}.png`;
+  }
   const sid8 = clean(String(meta.sid || uuid()).replace(/-/g, ''), 8);
   return `MockTracker/${Y}/${M}/${stamp}_${kind}_${clean(meta.platform)}_${clean(meta.mock)}_${clean(meta.section)}_${sid8}.png`;
 }

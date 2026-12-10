@@ -1,6 +1,7 @@
 // Mock Tracker service worker: journals every flush to chrome.storage.local, turns a
 // finished section into one verified PNG and saves it to Downloads/MockTracker/YYYY/MM/.
-import { encodeSession, encodeReview, fileName } from './codec/mtpng.js';
+import { encodeSession, encodeReview, encodeQuestion, fileName } from './codec/mtpng.js';
+import { computeMetrics } from './codec/metrics.js';
 import './adapters.js'; // sets self.MT_BUNDLED_CONFIG
 import './guard.js';
 
@@ -57,7 +58,66 @@ async function fetchConfig() {
 }
 
 // ---------- safety copy: every saved image is also kept here for 30 days ----------
-function idb() { return new Promise((res, rej) => { const r = indexedDB.open('mt', 1); r.onupgradeneeded = () => r.result.createObjectStore('images', { keyPath: 'sid' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('mt', 2);
+    r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('images')) d.createObjectStore('images', { keyPath: 'sid' }); if (!d.objectStoreNames.contains('shots')) d.createObjectStore('shots', { keyPath: 'key' }); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+
+// ---------- screenshots of each question (what the student actually saw, diagrams included) ----------
+let shotQ = Promise.resolve(), lastShotAt = 0;
+const SHOT_W = 1000, MAX_SHOTS = 3;
+function onShot(msg, sender) {
+  shotQ = shotQ.then(async () => {
+    const tab = sender.tab; if (!tab) return;
+    const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+    if (active?.id !== tab.id) return; // never capture a different tab
+    const wait = 600 - (Date.now() - lastShotAt); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); // Chrome allows ~2 captures/s
+    lastShotAt = Date.now();
+    const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    const blob = await (await fetch(url)).blob();
+    const d = await idb();
+    await new Promise((res) => { const t = d.transaction('shots', 'readwrite'); t.objectStore('shots').put({ key: `${msg.sid}|${msg.i}|${msg.k}`, sid: msg.sid, i: msg.i, k: msg.k, blob, at: Date.now() }); t.oncomplete = res; t.onerror = res; });
+  }).catch((e) => log({ level: 'warn', kind: 'shot', msg: 'Screenshot failed: ' + e.message }, 'shotfail', 600e3));
+  return Promise.resolve({ ok: true });
+}
+async function shotsFor(sid) {
+  const d = await idb();
+  const all = await new Promise((res) => { const q = d.transaction('shots').objectStore('shots').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); });
+  return all.filter((x) => x.sid === sid);
+}
+async function dropShots(list) { const d = await idb(); await new Promise((res) => { const t = d.transaction('shots', 'readwrite'); for (const x of list) t.objectStore('shots').delete(x.key); t.oncomplete = res; t.onerror = res; }); }
+async function composeShots(list) {
+  if (!list.length) return null;
+  const bms = []; for (const x of list.sort((a, b) => a.k - b.k).slice(0, MAX_SHOTS)) { try { bms.push(await createImageBitmap(x.blob)); } catch { /* skip */ } }
+  if (!bms.length) return null;
+  const hs = bms.map((b) => Math.round(b.height * SHOT_W / b.width)); const H = hs.reduce((a, b) => a + b, 0);
+  const c = new OffscreenCanvas(SHOT_W, H); const g = c.getContext('2d'); let y = 0;
+  bms.forEach((b, k) => { g.drawImage(b, 0, y, SHOT_W, hs[k]); y += hs[k]; if (k) { g.fillStyle = '#c2185b'; g.fillRect(0, y - hs[k], SHOT_W, 3); } });
+  const px = g.getImageData(0, 0, SHOT_W, H).data; const rgb = new Uint8Array(SHOT_W * H * 3);
+  for (let i = 0, j = 0; i < px.length; i += 4, j += 3) { rgb[j] = px[i]; rgb[j + 1] = px[i + 1]; rgb[j + 2] = px[i + 2]; }
+  return { w: SHOT_W, h: H, rgb };
+}
+async function saveQuestionImages(meta, questions, events) {
+  const shots = await shotsFor(meta.sid);
+  const rows = computeMetrics({ meta, questions, events });
+  let n = 0;
+  for (const q of questions) {
+    const mine = shots.filter((x) => x.i === q.i);
+    const m = rows.find((r) => r.i === q.i) || {};
+    const evs = events.filter((e) => e.q === q.i);
+    try {
+      const bytes = await encodeQuestion({ meta: { sid: meta.sid, exam: meta.exam, platform: meta.platform, mock: meta.mock, section: meta.section, startUtc: meta.startUtc, tzOffsetMin: meta.tzOffsetMin, url: meta.url }, i: q.i, question: q, metrics: m, events: evs }, await composeShots(mine));
+      const filename = fileName({ ...meta, kind: 'question', label: q.label, i: q.i });
+      await chrome.downloads.download({ url: toDataUrl(bytes), filename, conflictAction: 'uniquify', saveAs: false });
+      n++;
+    } catch (e) { log({ level: 'warn', kind: 'question', msg: `Question image ${q.label} failed: ${e.message}` }); }
+  }
+  await dropShots(shots);
+  return n;
+}
 async function keepCopy(sid, filename, bytes) {
   try {
     const d = await idb(); const cutoff = Date.now() - 30 * 864e5;
@@ -123,6 +183,7 @@ async function finalize(sid, reason, recovered = false) {
       h.downloadId = id; await store.set({ [k]: h, [`dl:${id}`]: sid });
     } catch (e) { h.status = 'failed'; h.error = String(e); await store.set({ [k]: h }); return; }
     await remember(meta, questions, filename);
+    saveQuestionImages(meta, questions, events).catch((e) => log({ level: 'warn', kind: 'question', msg: 'Question images failed: ' + e.message }));
   });
 }
 async function cleanup(sid, seqs) { await store.remove([`j:${sid}`, ...seqs.map((s) => `c:${sid}:${s}`)]); }
@@ -270,12 +331,14 @@ async function checkDetached(sid) {
 }
 async function resume(msg, tabId) {
   for (const h of await headers()) {
-    if (h.status !== 'recording' || h.tabId !== tabId || h.meta?.url !== msg.url) continue;
-    if (Date.now() - (h.lastActivity || 0) > 180000) continue;
+    if (h.status !== 'recording' || h.tabId !== tabId) continue;
+    if (msg.anyUrl ? h.meta?.platform !== msg.host : h.meta?.url !== msg.url) continue;
+    if (Date.now() - (h.lastActivity || 0) > (msg.anyUrl ? 300000 : 180000)) continue;
     if (msg.section && h.meta?.section && msg.section !== h.meta.section) continue;
     const chunks = await store.get(h.seqs.map((s) => `c:${h.sid}:${s}`));
     const stringsCount = Object.values(chunks).reduce((n, c) => n + (c?.strings?.length || 0), 0);
-    return { sid: h.sid, t0: Date.parse(h.meta.startUtc), nextSeq: Math.max(-1, ...h.seqs) + 1, stringsCount, meta: h.meta, section: h.meta.section };
+    const idx = {}; for (const c of Object.values(chunks)) for (const q of c?.questions || []) if (q?.key != null) idx[q.key] = q.i;
+    return { sid: h.sid, t0: Date.parse(h.meta.startUtc), nextSeq: Math.max(-1, ...h.seqs) + 1, stringsCount, meta: h.meta, section: h.meta.section, idx };
   }
   return { sid: null };
 }
@@ -292,6 +355,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     : msg?.type === 'diag' ? onDiag(msg)
     : msg?.type === 'resume' ? resume(msg, tabId)
     : msg?.type === 'detached' ? onDetached(msg.sid)
+    : msg?.type === 'shot' ? onShot(msg, sender)
     : msg?.type === 'log' ? log({ level: msg.level || 'info', kind: msg.kind || 'content', host: msg.host, msg: msg.msg }, msg.level === 'error' ? 'e:' + msg.msg : null).then(() => ({ ok: true }))
     : msg?.type === 'resave' ? resaveAll()
     : msg?.type === 'clearWarnings' ? store.set({ warnings: [] }).then(() => ({ ok: true }))

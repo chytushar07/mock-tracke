@@ -16,6 +16,7 @@ let selected = null, busy = false, stopLabel = false;
 const labelBuckets = new Map(); // bucket -> {fp: [topic, sub, diff, confidence, source]}
 const verdictBuckets = new Map(); // bucket -> {fp: {verdict, confidence, claudeAnswer, note}}
 let diagnostics = []; // page outlines dropped in with the folder
+const qImages = new Map(); // qid "sid:i" -> {url, data} from per-question images (screenshots)
 
 // ---------- Claude access: inside claude.ai (sample) or anywhere else with your own API key ----------
 const LS = { key: 'mt-anthropic-key', model: 'mt-model' };
@@ -103,8 +104,12 @@ async function ingestFiles(files) {
   const bar = $('#prog'), msg = $('#progmsg'); bar.hidden = false;
   for (let i = 0; i < pngs.length; i += 25) {
     const batch = pngs.slice(i, i + 25);
-    const decoded = await Promise.all(batch.map(async (f) => { try { return await decode(new Uint8Array(await f.arrayBuffer())); } catch { return null; } }));
+    const decoded = await Promise.all(batch.map(async (f) => { try { const d = await decode(new Uint8Array(await f.arrayBuffer())); if (d) d._file = f; return d; } catch { return null; } }));
     for (const d of decoded) {
+      if (d?.kind === 'question') { // one image per question: the picture is the page screenshot
+        const qid = d.qdata.qid; if (!qImages.has(qid)) { qImages.set(qid, { url: URL.createObjectURL(d._file), data: d.qdata }); count.qimg = (count.qimg || 0) + 1; }
+        continue;
+      }
       const r = H.ingest(d); count[r] = (count[r] || 0) + 1;
       if (d?.level === 'core') count.core++;
       if (d?.kind === 'review') { count.review++; for (const t of d.review?.targets || []) if (H.byId.has(t)) dirty.add(t); }
@@ -121,6 +126,7 @@ async function ingestFiles(files) {
     await dropPending(applied); await savePending();
   } catch (e) { msg.textContent = 'Could not save to your history: ' + e.message; }
   const parts = [`${count.added} new section(s)`];
+  if (count.qimg) parts.push(`${count.qimg} question image(s)`);
   if (count.duplicate) parts.push(`${count.duplicate} already uploaded`);
   if (count.review) parts.push(`${count.review} review image(s)`);
   if (count.core) parts.push(`${count.core} read from the backup strip`);
@@ -262,6 +268,7 @@ function render() {
   $('#labelbtn').hidden = !aiReady() || waiting === 0;
   $('#labelbtn').textContent = `Classify ${waiting.toLocaleString()} question(s) by topic`;
   if (!selected && all.length) selected = all.at(-1).meta.sid;
+  if (bankState) renderBank(); // undefined on the very first render, before the bank code below has run
   renderSessionPicker(all); renderSheet(); renderTopics(agg); renderPatterns(agg); renderTrend(agg); renderReports(); renderHealth(all, agg);
   $('#verifybtn').hidden = !aiReady() || H.toVerify(1).length === 0;
   $('#reportbtn').disabled = !aiReady() || !selected;
@@ -450,4 +457,131 @@ function renderReports() {
     } else $('#storemsg').textContent = 'History is kept only while this tab is open.';
     render();
   })();
+}
+
+
+// ---------- Question bank: every question you've seen, filterable ----------
+var bankState = { page: 0 }; // var: render() runs before this part of the file has executed
+var STATUS = { right: 'Right', wrong: 'Wrong', skipped: 'Skipped', pending: 'No key yet', disputed: 'Key disputed' };
+function bankRows() {
+  const out = [], seen = new Set();
+  for (const { rec, q, m, topic, subtopic, difficulty, disputed } of H.rows()) {
+    const qid = `${rec.meta.sid}:${q.i}`; seen.add(qid);
+    const status = m.final == null || m.final === '' ? 'skipped' : disputed ? 'disputed' : m.correct === true ? 'right' : m.correct === false ? 'wrong' : 'pending';
+    out.push({ qid, rec, q, m, topic, subtopic, difficulty, status, exam: rec.meta.exam || 'OTHER', section: rec.meta.section || '', date: rec.meta.startUtc, img: qImages.get(qid)?.url || null });
+  }
+  // question images whose section image was not uploaded still belong in the bank
+  for (const [qid, { url, data }] of qImages) {
+    if (seen.has(qid)) continue;
+    const m = data.metrics || {}, q = data.question || {};
+    const status = m.final == null || m.final === '' ? 'skipped' : m.correct === true ? 'right' : m.correct === false ? 'wrong' : 'pending';
+    out.push({ qid, rec: { meta: data.meta }, q: { ...q, i: data.i }, m: { trail: [], patterns: [], hoverOpts: [], ...m }, topic: q.topic, subtopic: q.subtopic, difficulty: q.difficulty, status, exam: data.meta?.exam || 'OTHER', section: data.meta?.section || '', date: data.meta?.startUtc, img: url });
+  }
+  return out;
+}
+function fillSelect(sel, values, label) {
+  const cur = sel.value; sel.textContent = '';
+  const all = el('option', null, label); all.value = ''; sel.append(all);
+  for (const v of values) { const o = el('option', null, v); o.value = v; sel.append(o); }
+  if (values.includes(cur)) sel.value = cur;
+}
+function renderBank() {
+  const rows = bankRows();
+  $('#bankband').hidden = rows.length === 0;
+  $('#bank-count').textContent = rows.length ? `${rows.length.toLocaleString()} question(s)` : '';
+  const uniq = (f) => [...new Set(rows.map(f).filter(Boolean))].sort();
+  fillSelect($('#f-exam'), uniq((r) => r.exam), 'All exams');
+  fillSelect($('#f-section'), uniq((r) => r.section), 'All sections');
+  fillSelect($('#f-topic'), uniq((r) => r.topic), 'All topics');
+  fillSelect($('#f-diff'), uniq((r) => r.difficulty), 'Any difficulty');
+  const f = { exam: $('#f-exam').value, section: $('#f-section').value, topic: $('#f-topic').value, diff: $('#f-diff').value, status: $('#f-status').value, q: $('#f-q').value.trim().toLowerCase(), sort: $('#f-sort').value };
+  let list = rows.filter((r) => (!f.exam || r.exam === f.exam) && (!f.section || r.section === f.section) && (!f.topic || r.topic === f.topic) && (!f.diff || r.difficulty === f.diff) && (!f.status || r.status === f.status)
+    && (!f.q || `${r.q.stem || ''} ${r.q.title || ''} ${(r.q.options || []).join(' ')} ${r.topic || ''} ${r.subtopic || ''}`.toLowerCase().includes(f.q)));
+  const by = { newest: (a, b) => String(b.date).localeCompare(String(a.date)) || b.q.i - a.q.i, slowest: (a, b) => b.m.timeMs - a.m.timeMs, changes: (a, b) => (b.m.changes || 0) - (a.m.changes || 0), oldest: (a, b) => String(a.date).localeCompare(String(b.date)) };
+  list.sort(by[f.sort] || by.newest);
+  const counts = {}; for (const r of list) counts[r.status] = (counts[r.status] || 0) + 1;
+  $('#bank-sum').textContent = list.length ? `${list.length} shown · ` + Object.entries(STATUS).filter(([k]) => counts[k]).map(([k, v]) => `${counts[k]} ${v.toLowerCase()}`).join(' · ') : 'No questions match.';
+  const PAGE = 24, pages = Math.max(1, Math.ceil(list.length / PAGE));
+  bankState.page = Math.min(bankState.page, pages - 1);
+  const box = $('#bank'); box.textContent = '';
+  for (const r of list.slice(bankState.page * PAGE, (bankState.page + 1) * PAGE)) {
+    const card = el('button', 'qcard ' + r.status); card.type = 'button';
+    if (r.img) { const im = el('img'); im.src = r.img; im.alt = ''; im.loading = 'lazy'; card.append(im); } else card.append(el('div', 'noimg', 'No screenshot (recorded before v0.3)'));
+    const meta = el('div', 'qmeta');
+    meta.append(el('span', 'pill ' + r.status, STATUS[r.status]), el('b', null, `${r.exam} ${r.section} · Q${r.q.label ?? r.q.i + 1}`));
+    meta.append(el('span', 'muted', [r.topic, r.subtopic, r.difficulty].filter(Boolean).join(' · ') || 'No topic yet'));
+    meta.append(el('span', 'muted', `${mmss(r.m.timeMs)} · ${r.m.changes || 0} change(s) · ${r.date ? new Date(r.date).toLocaleDateString() : ''}`));
+    meta.append(el('span', 'qstem', (r.q.title || r.q.stem || '').slice(0, 160)));
+    card.append(meta);
+    card.onclick = () => openQuestion(r);
+    box.append(card);
+  }
+  $('#bank-page').textContent = `Page ${bankState.page + 1} of ${pages}`;
+  $('#bank-prev').disabled = bankState.page === 0; $('#bank-next').disabled = bankState.page >= pages - 1;
+}
+function openQuestion(r) {
+  const dlg = $('#qdialog'), body = $('#qdialog-body'); body.textContent = '';
+  body.append(el('h3', null, `${r.exam} ${r.section} · Q${r.q.label ?? r.q.i + 1} · ${STATUS[r.status]}`));
+  body.append(el('p', 'muted', [r.topic, r.subtopic, r.difficulty, r.rec.meta?.mock, r.date ? new Date(r.date).toLocaleString() : ''].filter(Boolean).join(' · ')));
+  if (r.img) { const im = el('img', 'shot'); im.src = r.img; im.alt = 'Screenshot of the question as you saw it'; body.append(im); }
+  const facts = [['Your answer', ansText(r.m.final)], ['Correct answer', ansText(r.m.answer ?? r.q.answer)], ['Answer path', (r.m.trail || []).map(ansText).join(' → ') || '—'], ['Time', mmss(r.m.timeMs)], ['Reading before first answer', r.m.readMs == null ? '—' : mmss(r.m.readMs)], ['Visits', r.m.visits ?? '—']];
+  const dl = el('dl'); for (const [k, v] of facts) dl.append(el('dt', null, k), el('dd', null, v)); body.append(dl);
+  if ((r.m.patterns || []).length) body.append(el('p', 'tags', r.m.patterns.map((p) => PATTERN[p] || p).join(' · ')));
+  const v = r.q.fp ? H.verdicts.get(r.q.fp) : null;
+  if (v) body.append(el('p', 'muted', `Claude on the answer key: ${v.verdict}${v.claudeAnswer != null ? ` (thinks ${ansText(v.claudeAnswer)})` : ''}. ${v.note || ''}`));
+  if (r.q.passage) body.append(el('p', 'stem', r.q.passage));
+  if (r.q.stem) body.append(el('p', 'stem', r.q.stem));
+  if ((r.q.options || []).length) { const ol = el('ol', 'opts'); r.q.options.forEach((o) => ol.append(el('li', null, o))); body.append(ol); }
+  if (r.q.solution) body.append(el('p', 'muted', 'Solution: ' + r.q.solution));
+  if (r.q.url && /^https:\/\//.test(r.q.url)) { const a = el('a', null, 'Open the original page'); a.href = r.q.url; a.target = '_blank'; a.rel = 'noopener'; body.append(a); }
+  dlg.hidden = false; $('#qdialog-close').focus();
+}
+{
+  for (const id of ['#f-exam', '#f-section', '#f-topic', '#f-diff', '#f-status', '#f-sort']) $(id).addEventListener('change', () => { bankState.page = 0; renderBank(); });
+  let t; $('#f-q').addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { bankState.page = 0; renderBank(); }, 200); });
+  $('#bank-prev').addEventListener('click', () => { bankState.page--; renderBank(); $('#bankband').scrollIntoView(); });
+  $('#bank-next').addEventListener('click', () => { bankState.page++; renderBank(); $('#bankband').scrollIntoView(); });
+  const close = () => { $('#qdialog').hidden = true; };
+  $('#qdialog-close').addEventListener('click', close);
+  $('#qdialog').addEventListener('click', (e) => { if (e.target.id === 'qdialog') close(); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  renderBank();
+}
+
+// ---------- Ask for a change: message + screen recording + files -> GitHub issue ----------
+{
+  const files = []; let rec = null, chunks = [];
+  const list = () => { const ul = $('#fb-files'); ul.textContent = ''; for (const f of files) ul.append(el('li', null, `${f.name} (${Math.round(f.size / 1024)} KB)`)); };
+  const canRecord = !!navigator.mediaDevices?.getDisplayMedia && window === top;
+  $('#fb-rec').hidden = !canRecord;
+  $('#fb-rec').addEventListener('click', async () => {
+    if (rec) { rec.stop(); return; }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false });
+      chunks = []; rec = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm' });
+      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      rec.onstop = () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        const f = new File(chunks, `mock-tracker-recording-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.webm`, { type: 'video/webm' });
+        files.push(f); list(); rec = null; $('#fb-rec').textContent = 'Record my screen';
+        const a = $('#fb-dl'); a.href = URL.createObjectURL(f); a.download = f.name; a.hidden = false;
+        $('#fb-msg').textContent = 'Recording ready. Save it, then attach it on GitHub (it can’t be attached automatically).';
+      };
+      stream.getVideoTracks()[0].addEventListener('ended', () => rec?.state === 'recording' && rec.stop());
+      rec.start(1000); $('#fb-rec').textContent = 'Stop recording';
+    } catch { $('#fb-msg').textContent = 'Screen recording was cancelled or is not allowed here.'; }
+  });
+  $('#fb-attach').addEventListener('change', (e) => { files.push(...e.target.files); list(); e.target.value = ''; });
+  $('#fb-send').addEventListener('click', async () => {
+    const text = $('#fb-text').value.trim();
+    if (!text) { $('#fb-msg').textContent = 'Write what you want first.'; $('#fb-text').focus(); return; }
+    const kind = $('#fb-kind').value;
+    const ctx = `\n\n---\nSent from the Mock Tracker website · ${H.sessions().length} sections, ${bankRows().length} questions loaded · ${navigator.userAgent.match(/(Chrome|Edg)\/[\d.]+/)?.[0] || ''}`;
+    const fileNote = files.length ? `\n\nFiles to attach (drag them into this box):\n${files.map((f) => `- ${f.name}`).join('\n')}` : '';
+    const body = text + fileNote + ctx;
+    try { await navigator.clipboard.writeText(body); } catch { /* not allowed */ }
+    const title = encodeURIComponent((kind === 'bug' ? '[bug] ' : '[feature] ') + text.split('\n')[0].slice(0, 90));
+    window.open(`https://github.com/${REPO}/issues/new?labels=${kind === 'bug' ? 'bug' : 'feature'}&title=${title}&body=${encodeURIComponent(body.slice(0, 6000))}`, '_blank', 'noopener');
+    $('#fb-msg').textContent = files.length ? 'GitHub opened with your message filled in. Drag the files listed into the box, then press "Submit new issue". The daily Claude job reads it.' : 'GitHub opened with your message filled in. Press "Submit new issue". The daily Claude job reads it.';
+  });
 }

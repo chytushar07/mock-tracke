@@ -17,6 +17,11 @@
 | `mock` | element with the mock's name |
 | `mark` | element present only when the question is marked for review |
 | `submit` | buttons that end a section |
+| `labelFromTitle` | one question per page; the page title names it |
+| `pageFacts` | read question type, difficulty, tags and official answer from the page text |
+| `continueAcrossPages` | consecutive question pages on this host form one session |
+| `noSubmitEnd` | Submit answers a single question and does not end the session |
+| `answerRegex` | regex strings; group 1 = answer letter. `Official…` patterns are trusted at once, others need 2 matching votes |
 | `review` | solutions page: `item` (one per question), `label`, `correct`, `yours`, `time`, `solution` |
 
 Rules: keep JSON valid (CI parses it), test with a page outline from `diagnostics/` as a fixture, and never remove a site from `softGuard`/`extraHardGuard` without the owner's say-so.

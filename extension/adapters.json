@@ -1,7 +1,7 @@
 {
-  "version": 2,
+  "version": 3,
   "updated": "2026-12-10",
-  "notes": "DATA ONLY. Fetched daily by the extension from GitHub, so site fixes arrive without reinstalling. hosts are regex strings. Fields: see extension/README-adapters.md. softGuard hosts ask before recording; extraHardGuard can only ADD hard blocks (the built-in hard list in guard.js cannot be loosened remotely). ignoreHosts: regexes for sites the extension should never watch (adds to the built-in list).",
+  "notes": "DATA ONLY. Fetched daily by the extension from GitHub, so site fixes arrive without reinstalling. hosts are regex strings. Fields: see extension/README-adapters.md. softGuard hosts ask before recording; extraHardGuard can only ADD hard blocks (the built-in hard list in guard.js cannot be loosened remotely). ignoreHosts: regexes for sites the extension should never watch (adds to the built-in list). Flags: labelFromTitle (one question per page, named by its title), pageFacts (read question type/difficulty/tags/answer from page text), continueAcrossPages (Next-Next-Next = one session), noSubmitEnd (a Submit button answers one question, it does not end the session), answerRegex (patterns whose first group is the answer letter; a pattern starting with \"Official\" is trusted at once, others need 2 matching votes).",
   "adapters": [
     {
       "id": "fake-cat",
@@ -27,6 +27,21 @@
         "time": ".r-time",
         "solution": ".r-solution"
       }
+    },
+    {
+      "id": "gmatclub",
+      "hosts": [
+        "(^|\\.)gmatclub\\.com$"
+      ],
+      "exam": "GMAT",
+      "labelFromTitle": true,
+      "pageFacts": true,
+      "continueAcrossPages": true,
+      "noSubmitEnd": true,
+      "answerRegex": [
+        "Official Answer[^A-E]{0,40}\\b([A-E])\\b",
+        "\\bAnswer\\s*[:\\-]\\s*\\(?([A-E])\\)?(?![a-z])"
+      ]
     }
   ],
   "softGuard": [

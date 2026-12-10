@@ -9,10 +9,11 @@ For every question in every section:
 - time away from the window, idle gaps, which options you hovered over
 - the question, options, passage and figures; after the mock, the correct answer and solution
 
-Each section is saved as **one PNG image** in `Downloads\MockTracker\YYYY\MM\`. The image shows a readable answer-sheet summary, and all the detail is stored inside it. Your images are the whole record: nothing is uploaded anywhere.
+Each question is also saved as its own image: a **screenshot of the page as you saw it**, with your time, answer path and result in a strip along the bottom. Each section is saved as **one PNG image** in `Downloads\MockTracker\YYYY\MM\`. The image shows a readable answer-sheet summary, and all the detail is stored inside it. Your images are the whole record: nothing is uploaded anywhere.
 
 ## What you get
 Drop the folder into the website and you see:
+- a **question bank** of every question you've seen, with its screenshot, filterable by exam, section, topic, difficulty and right / wrong / skipped, and searchable
 - an **answer sheet** per section: filled bubbles right, crossed wrong, empty skipped, time under each
 - **topics ranked by marks lost**, adjusted so one bad question can't top the list
 - **error patterns**: second-guessing (changed away from the right answer), rushed mistakes, time sinks, lucky guesses
@@ -34,6 +35,8 @@ Website: **https://chytushar07.github.io/mock-tracke/**
 3. **Open the website**, choose your `MockTracker` folder (it's remembered), and click **Write report**. For Claude features, add an Anthropic API key under *Claude access*, or press **Copy prompt** and paste it into claude.ai.
 
 Not recording on some site? Press **Alt+Shift+M**, or use **Save page outline** in the popup and then **Report on GitHub** from the website's Health panel. Site fixes reach every install automatically within a day.
+
+Want something changed? Use **Ask for a change** at the bottom of the website. Write what you want, optionally record your screen, and it becomes a GitHub issue that the daily Claude job picks up.
 
 ## Built to not lose data
 - Saves progress every 1.5 seconds, and rebuilds the section after a crash or a closed tab

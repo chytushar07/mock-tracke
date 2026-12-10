@@ -95,13 +95,43 @@
   }
   function inferExam(section) {
     if (AD.exam) return AD.exam;
+    if (AD.pageFacts && pageFacts()?.type) return 'GMAT';
     if (/^(VARC|DILR|LRDI|QA)$/i.test(section)) return 'CAT';
     if (/QUANT|VERBAL|DATA\s+INSIGHTS/i.test(section) || /gmat|mba\.com/i.test(host)) return 'GMAT';
     if (/\bcat\b|imsindia|time4education|careerlauncher|cracku|2iim/i.test(host + document.title)) return 'CAT';
     return 'OTHER';
   }
+  // facts a page states in plain text (GMAT Club style): question type, difficulty, tags, official answer
+  let factsCache = { at: 0, v: null };
+  const TYPE_RE = /(Critical Reasoning|Reading Comprehension|Problem Solving|Data Sufficiency|Sentence Correction|Multi-Source Reasoning|Table Analysis|Graphics Interpretation|Two-Part Analysis)\s*\((CR|RC|PS|DS|SC|MSR|TA|GI|TPA)\)/;
+  const TYPE_SECTION = { CR: 'Verbal', RC: 'Verbal', SC: 'Verbal', PS: 'Quant', DS: 'Data Insights', MSR: 'Data Insights', TA: 'Data Insights', GI: 'Data Insights', TPA: 'Data Insights' };
+  const DIFF_RE = /\b(\d{3}\+?(?:\s*-\s*\d{3})?|Sub\s*\d{3})\s*\((Hard|Medium|Easy)\)/i;
+  function pageFacts() {
+    if (!AD.pageFacts) return null;
+    const t = Date.now(); if (t - factsCache.at < 2000) return factsCache.v;
+    const f = {};
+    let k = 0;
+    for (const r of roots()) {
+      const w = document.createTreeWalker(r === document ? (document.body || document.documentElement) : r, NodeFilter.SHOW_TEXT); let n;
+      while ((n = w.nextNode()) && k++ < 20000) {
+        const v = n.nodeValue; if (!v || v.length > 200) continue;
+        if (!f.type) { const m = v.match(TYPE_RE); if (m) { f.type = m[2]; f.topic = m[1]; f.section = TYPE_SECTION[m[2]]; } }
+        if (!f.difficulty) { const m = v.match(DIFF_RE); if (m) { f.difficulty = m[2].toLowerCase(); f.level = m[1].replace(/\s+/g, ''); const box = n.parentElement?.parentElement; const tags = txt(box).split(/[|\n]/).map((x) => x.trim()).filter((x) => x && !DIFF_RE.test(x) && x.length < 40); f.tags = tags.slice(0, 6); f.subtopic = tags[0] || null; } }
+      }
+    }
+    const body = txt(document.body).slice(0, 200000);
+    for (const src of AD.answerRegex || []) {
+      let re; try { re = new RegExp(src, 'g'); } catch { continue; } // case-sensitive: answer letters are capitals
+      const votes = {}; for (const m of body.matchAll(re)) { const L = (m[1] || '').toUpperCase(); if (/^[A-E]$/.test(L)) votes[L] = (votes[L] || 0) + 1; }
+      const best = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
+      if (best && (src.startsWith('Official') || best[1] >= 2)) { f.answer = best[0]; f.answerSource = src.startsWith('Official') ? 'official' : 'explanations'; break; }
+    }
+    factsCache = { at: t, v: f }; return f;
+  }
+  const pageTitle = () => (document.title || '').replace(/\s*[:|\-–]\s*(GMAT Club.*|GMAT Forum.*)$/i, '').trim().slice(0, 80);
   function readState() {
     let label = findLabel();
+    if (AD.labelFromTitle) label = pageTitle() ? { el: null, text: pageTitle(), num: null } : null;
     if (!label && shared && Date.now() - shared.at < 5000) label = { el: null, text: shared.text, num: shared.num, shared: true };
     const container = AD.question ? q1(AD.question) : null;
     const opt = findOptions(container || (label ? commonAncestorScope(label.el) : null));
@@ -114,7 +144,8 @@
     }
     const marked = AD.mark ? !!q1(AD.mark) : null;
     const sharedFresh = shared && Date.now() - shared.at < 5000;
-    return { label, opt, tita, scope, marked, section: findSection() || (sharedFresh ? shared.section || '' : '') };
+    const facts = pageFacts();
+    return { label, opt, tita, scope, marked, facts, section: facts?.section || findSection() || (sharedFresh ? shared.section || '' : '') };
   }
   // generic: search options near the label first (up to 6 ancestors), else whole page
   function commonAncestorScope(el) { if (!el) return null; let x = el; for (let k = 0; k < 6 && x; k++, x = x.parentElement) { const o = findOptions(x); if (o.els.length >= 2) return x; } return null; }
@@ -157,7 +188,7 @@
   function push(type, q, arg) { if (!S) return; S.buf.events.push({ t: T(), type, q: q ?? -1, arg: arg ?? null }); S.lastEvent = now(); }
   function qIndex(label) {
     const key = label.num != null ? 'n' + label.num : 't' + label.text;
-    if (!S.idx.has(key)) S.idx.set(key, label.num != null ? label.num - 1 : 1000 + S.idx.size);
+    if (!S.idx.has(key)) S.idx.set(key, label.num != null ? label.num - 1 : 1000 + [...S.idx.keys()].filter((k) => k[0] === 't').length);
     return S.idx.get(key);
   }
   function upsertQ(i, fields) { const q = S.qs.get(i) || { i }; Object.assign(q, fields); S.qs.set(i, q); S.dirty.add(i); }
@@ -167,7 +198,7 @@
     if (starting || S) return; starting = true;
     // resume the same section after a page reload or an extension update (same tab + url, active < 3 min)
     const url = location.origin + location.pathname;
-    let r = await Promise.race([send({ type: 'resume', url, section }), new Promise((res) => setTimeout(() => res(null), 1500))]);
+    let r = await Promise.race([send({ type: 'resume', url, section, host, anyUrl: !!AD.continueAcrossPages }), new Promise((res) => setTimeout(() => res(null), 1500))]);
     starting = false; if (S) return;
     if (r?.sid && endedSids.has(r.sid)) r = null; // never resume a section this page already ended
     const sid = r?.sid || uuid();
@@ -175,6 +206,7 @@
       buf: { events: [], cursor: [] },
       meta: r?.meta || { sid, exam: inferExam(section), platform: host, mock: (AD.mock ? txt(q1(AD.mock)) : '') || document.title.slice(0, 80), section, startUtc: new Date(now()).toISOString(), tzOffsetMin: -new Date().getTimezoneOffset(), adapter: AD.id, url } };
     S.meta.diag = { cfg: cfg.version ?? null, frame: IS_TOP ? 'top' : 'child', tickErrors: 0, resumed: (S.meta.diag?.resumed || 0) + (r?.sid ? 1 : 0) };
+    if (r?.idx) for (const [k, v] of Object.entries(r.idx)) S.idx.set(k, v);
     if (r?.sid) { S.lastT = Math.max(0, now() - S.t0); S.strings = new Array(r.stringsCount || 0).fill(null); send({ type: 'log', kind: 'resume', host, msg: `Resumed section ${S.section || ''} (${sid.slice(0, 8)}) after a reload` }); }
     flush(true);
   }
@@ -202,14 +234,32 @@
     push(EV.Q_ENTER, i);
     enterQuestionContent(st, i);
   }
+  function applyFacts(st, i) {
+    const f = st.facts; if (!f || !S) return;
+    const q = S.qs.get(i) || {}; const set = {};
+    for (const k of ['topic', 'subtopic', 'difficulty', 'tags', 'level']) if (f[k] != null && JSON.stringify(q[k]) !== JSON.stringify(f[k])) set[k] = f[k];
+    if (f.answer && q.answer == null) { set.answer = st.opt.els.length ? 'ABCDE'.indexOf(f.answer) : f.answer; set.answerSource = f.answerSource; }
+    if (Object.keys(set).length) upsertQ(i, set);
+  }
+  // screenshots: when a question first appears, then when the student scrolls a screen further (max 3 per question)
+  const shotCount = new Map(); let lastShotY = 0;
+  function takeShot(i, delay = 900) {
+    if (!S || !IS_TOP && window.innerHeight < 300) return;
+    const n = shotCount.get(i) || 0; if (n >= 3) return;
+    shotCount.set(i, n + 1); lastShotY = scrollY; const sid = S.sid;
+    setTimeout(() => { if (S && S.sid === sid && S.cur === i && !document.hidden) send({ type: 'shot', sid, i, k: n }); }, delay);
+  }
   function enterQuestionContent(st, i) {
+    applyFacts(st, i);
+    if (!shotCount.has(i)) takeShot(i);
     if (!S.qs.has(i) || !S.qs.get(i).stem) {
       const scope = st.scope || document.body;
       const optTexts = st.opt.els.map((e) => txt(e).slice(0, 2000));
       let stem = AD.stem ? txt(q1(AD.stem)) : txt(scope);
       for (const o of optTexts) if (o) stem = stem.replace(o, '');
       stem = stem.replace(st.label.text, '').trim().slice(0, 20000);
-      upsertQ(i, { label: st.label.num != null ? String(st.label.num) : st.label.text, type: st.opt.els.length ? 'mcq' : st.tita ? 'tita' : 'unknown', stem, options: optTexts }); // final only comes from answer events (keeps it across a resume)
+      const key = st.label.num != null ? 'n' + st.label.num : 't' + st.label.text;
+      upsertQ(i, { key, title: st.label.num != null ? undefined : st.label.text, url: location.href.slice(0, 300), label: st.label.num != null ? String(st.label.num) : String(i - 999), type: st.opt.els.length ? 'mcq' : st.tita ? 'tita' : 'unknown', stem, options: optTexts }); // final only comes from answer events (keeps it across a resume)
       const passage = findPassage(scope); if (passage) upsertQ(i, { passage });
       const s0 = S; captureImages(scope).then((imgs) => { if (S === s0 && imgs.length) upsertQ(i, { images: imgs }); });
     }
@@ -250,6 +300,7 @@
       enterQuestion(st);
     }
     const i = S.cur;
+    applyFacts(st, i);
     const qq = S.qs.get(i);
     if (qq && qq.type === 'unknown' && (st.opt.els.length || st.tita)) { qq.stem = ''; enterQuestionContent(st, i); }
     if (st.opt.els.length) {
@@ -295,8 +346,9 @@
     const b = e.target.closest?.('button, a, input[type=submit], input[type=button], [role=button]');
     if (!b) return;
     const isSubmit = (AD.submit && b.matches(AD.submit)) || SUBMIT_RE.test(txt(b) || b.value || '');
-    if (isSubmit) { push(EV.SUBMIT, S.cur); S.submitAt = now(); S.lastEvent = S.submitAt; }
+    if (isSubmit) { push(EV.SUBMIT, S.cur); if (!AD.noSubmitEnd) { S.submitAt = now(); S.lastEvent = S.submitAt; } }
   }, true);
+  addEventListener('scroll', () => { if (S && S.cur !== null && Math.abs(scrollY - lastShotY) > innerHeight * 0.6) { clearTimeout(S.shotTimer); const i = S.cur; S.shotTimer = setTimeout(() => takeShot(i, 0), 700); } }, { passive: true });
   addEventListener('scroll', () => { if (!S) return; const t = now(); if (t - S.lastScroll < 1000) return; S.lastScroll = t; const d = document.scrollingElement || document.documentElement; const max = d.scrollHeight - d.clientHeight; push(EV.SCROLL, S.cur, max > 0 ? Math.round((d.scrollTop / max) * 100) : 0); }, { passive: true, capture: true });
   function lost() { if (S && !focusLost) { focusLost = true; push(EV.FOCUS_LOST, S.cur); } }
   function gained() { if (S && focusLost) { focusLost = false; push(EV.FOCUS_GAIN, S.cur); } }

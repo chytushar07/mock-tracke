@@ -95,6 +95,37 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
   <div class="paper"><h3>What gets recorded</h3><p class="muted">Time on each question, reading time before the first answer, every answer change, revisits, review marks, time away from the window, the question text and figures — all inside the images on your computer. This page only reads them.</p></div>
 </div></section>
 
+<style>
+#bankband .filters{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}#bankband .filters>*{flex:1 1 150px}
+#bankband input[type=search]{min-height:44px;font-size:16px;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px;flex:2 1 220px}
+#bank{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.qcard{display:grid;grid-template-rows:auto 1fr;text-align:left;padding:0;overflow:hidden;border:1px solid var(--line);border-left:5px solid var(--line);background:var(--bg);min-height:0}
+.qcard.right{border-left-color:var(--ink)}.qcard.wrong{border-left-color:var(--wrong)}.qcard.disputed{border-left-color:#e6a100}
+.qcard img{width:100%;height:150px;object-fit:cover;object-position:top;border-bottom:1px solid var(--line);background:#fff}
+.noimg{height:60px;display:grid;place-items:center;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+.qmeta{display:grid;gap:3px;padding:10px;font-size:13px}.qstem{color:var(--ink);font-size:13px;line-height:1.4}
+.pill{justify-self:start;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--omr-soft);color:var(--ink)}.pill.right{background:var(--ink);color:var(--bg)}.pill.wrong{background:var(--wrong);color:#fff}.pill.disputed{background:#e6a100;color:#000}
+.pager{display:flex;gap:10px;align-items:center;justify-content:center;margin-top:14px}
+#qdialog{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:16px;z-index:10}#qdialog[hidden]{display:none}
+#qdialog .box{background:var(--bg);color:var(--ink);border-radius:14px;max-width:1040px;width:100%;max-height:92vh;overflow:auto;padding:20px;position:relative}
+#qdialog .shot{width:100%;border:1px solid var(--line);border-radius:8px;margin:8px 0}#qdialog dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:14px}#qdialog dt{color:var(--muted)}#qdialog dd{margin:0}
+#qdialog-close{position:sticky;top:0;float:right}.opts{font-size:14px}
+</style>
+<section class="band" id="bankband" style="padding-bottom:0"><div class="wrap paper">
+  <div class="reprow"><h2 style="margin-right:auto">Question bank</h2><span id="bank-count" class="muted"></span></div>
+  <p class="muted" style="font-size:14px">Every question you have seen, with the screenshot of how it looked. Filter by topic and result to build a revision list.</p>
+  <div class="filters">
+    <input id="f-q" type="search" placeholder="Search question text" aria-label="Search question text">
+    <select id="f-exam" aria-label="Exam"></select><select id="f-section" aria-label="Section"></select><select id="f-topic" aria-label="Topic"></select><select id="f-diff" aria-label="Difficulty"></select>
+    <select id="f-status" aria-label="Result"><option value="">Any result</option><option value="wrong">Wrong</option><option value="right">Right</option><option value="skipped">Skipped</option><option value="pending">No key yet</option><option value="disputed">Key disputed</option></select>
+    <select id="f-sort" aria-label="Sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="slowest">Slowest first</option><option value="changes">Most answer changes</option></select>
+  </div>
+  <p id="bank-sum" class="muted" style="font-size:14px"></p>
+  <div id="bank"></div>
+  <div class="pager"><button id="bank-prev" type="button">Previous</button><span id="bank-page" class="muted"></span><button id="bank-next" type="button">Next</button></div>
+</div></section>
+<div id="qdialog" hidden role="dialog" aria-modal="true" aria-label="Question"><div class="box"><button id="qdialog-close" type="button">Close</button><div id="qdialog-body"></div></div></div>
+
 <main id="main" hidden>
 <section class="band"><div class="wrap">
   <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px"><label for="pick" class="muted">Section</label><select id="pick"></select></div>
@@ -149,6 +180,22 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 6px;b
   </div>
 </div></section>
 </main>
+
+<style>#fb textarea{width:100%;min-height:110px;font:16px/1.5 inherit;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:10px}#fb .reprow{margin-top:8px}#fb-files{font-size:13px;margin:6px 0}</style>
+<section class="band" id="fb" style="padding-top:0"><div class="wrap paper">
+  <h2>Ask for a change</h2>
+  <p class="muted" style="font-size:14px">Describe a feature you want or something that went wrong. Add a screen recording or files if they help. It becomes a GitHub issue that the daily Claude job reads.</p>
+  <textarea id="fb-text" placeholder="e.g. On TIME mocks the section name is missing. Here is a recording of the page."></textarea>
+  <ul id="fb-files"></ul>
+  <div class="reprow">
+    <select id="fb-kind" aria-label="Kind"><option value="feature">Feature or change</option><option value="bug">Something is wrong</option></select>
+    <button id="fb-rec" type="button" hidden>Record my screen</button>
+    <a id="fb-dl" class="filebtn" hidden>Save recording</a>
+    <label class="filebtn">Attach files<input id="fb-attach" type="file" multiple></label>
+    <button id="fb-send" type="button" class="primary">Send to GitHub</button>
+  </div>
+  <p id="fb-msg" class="muted" style="font-size:14px" aria-live="polite"></p>
+</div></section>
 
 <style>footer{border-top:6px solid var(--omr);font-size:13px}</style>
 <footer class="band"><div class="wrap muted">Your images stay on your computer and remain the master copy: this history can always be rebuilt by dropping the folder in again. Questions and answers are saved privately to your account.</div></footer>

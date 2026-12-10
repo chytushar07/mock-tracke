@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import http from 'node:http';
 import { chromium } from '/opt/npm-tools/node_modules/playwright/index.mjs';
-import { encodeSession } from '../../codec/mtpng.js';
+import { encodeSession, encodeQuestion, decode } from '../../codec/mtpng.js';
 import { makeSection } from '../independent/fixtures.mjs';
 
 const ROOT = new URL('../../web/', import.meta.url).pathname;
@@ -17,6 +17,11 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
     fs.writeFileSync(path.join(dir, `s${k}.png`), await encodeSession(session));
   }
   fs.copyFileSync(path.join(dir, 's0.png'), path.join(dir, 'renamed-copy.png'));
+  { // a question image (screenshot + data) for question 0 of the first section
+    const d0 = await decode(new Uint8Array(fs.readFileSync(path.join(dir, 's0.png'))));
+    const w = 300, h = 120, rgb = new Uint8Array(w * h * 3).fill(240);
+    fs.writeFileSync(path.join(dir, 'q0.png'), await encodeQuestion({ meta: d0.meta, i: 0, question: d0.questions[0], metrics: { timeMs: 5000, trail: [], final: d0.questions[0].final, correct: d0.questions[0].correct } }, { w, h, rgb }));
+  }
   fs.writeFileSync(path.join(dir, 'junk.png'), 'not a png');
   fs.writeFileSync(path.join(dir, 'diag.json'), JSON.stringify({ kind: 'mocktracker-diagnostic', v: 1, at: '2026-12-10T10:00:00Z', host: 'example-mocks.com', reason: 'half-detected: label=true options=0 tita=false', skeleton: { t: 'body' } }));
   const srv = http.createServer((req, res) => { const p = path.join(ROOT, new URL(req.url, 'http://x').pathname.replace(/^\/$/, '/index.html')); if (!p.startsWith(ROOT) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'content-type': p.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' }); fs.createReadStream(p).pipe(res); });
@@ -31,6 +36,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   const msg = await page.textContent('#progmsg');
   assert.match(msg, /60 new section\(s\)/); assert.match(msg, /1 already uploaded/); assert.match(msg, /1 not Mock Tracker/);
   assert.equal(await page.textContent('#kpi-sessions'), '60');
+  assert.deepEqual(errors.filter((e) => !/favicon|status of 404/.test(e)), [], 'no errors after upload');
   assert.ok(await page.locator('#sheet .q').count() >= 18);
   await page.locator('#sheet .q').first().click();
   assert.match(await page.textContent('#qdetail'), /Answer path/);
@@ -40,6 +46,22 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   await page.setViewportSize({ width: 380, height: 800 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
   await page.screenshot({ path: path.join(os.tmpdir(), 'mt-web-phone.png') });
+  // question bank: cards, one with a screenshot, filters, detail dialog
+  assert.match(await page.textContent('#progmsg'), /1 question image/);
+  assert.match(await page.textContent('#bank-count'), /1,200 question/);
+  assert.equal(await page.locator('#bank .qcard').count(), 24);
+  await page.selectOption('#f-status', 'wrong');
+  const wrongCards = await page.locator('#bank .qcard.wrong').count();
+  assert.ok(wrongCards > 0 && wrongCards === await page.locator('#bank .qcard').count(), 'filter shows only wrong answers');
+  await page.selectOption('#f-status', ''); await page.selectOption('#f-sort', 'oldest');
+  assert.equal(await page.locator('#bank .qcard img').first().count(), 1, 'oldest question shows its screenshot');
+  await page.locator('#bank .qcard').first().click();
+  assert.equal(await page.isVisible('#qdialog'), true); assert.match(await page.textContent('#qdialog'), /Answer path/);
+  await page.click('#qdialog-close'); assert.equal(await page.isVisible('#qdialog'), false);
+  await page.fill('#f-q', 'zzzz-no-such-text'); await page.waitForTimeout(400);
+  assert.match(await page.textContent('#bank-sum'), /No questions match/); await page.fill('#f-q', ''); await page.waitForTimeout(400);
+  // ask-for-a-change box: needs text first
+  await page.click('#fb-send'); assert.match(await page.textContent('#fb-msg'), /Write what you want/);
   // API-key mode (GitHub Pages): mock api.anthropic.com
   await page.setViewportSize({ width: 1280, height: 900 });
   const calls = [];

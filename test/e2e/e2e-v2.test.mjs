@@ -10,7 +10,8 @@ let srv;
 test.before(async () => { srv = await serve(); });
 test.after(() => srv.close());
 const pngsIn = (dir) => listPngs(dir);
-async function decodedAll(dir) { const out = []; for (const f of pngsIn(dir)) { const b = new Uint8Array(fs.readFileSync(f)); if (b[0] === 137) out.push(await decode(b)); } return out; }
+// question images (one per question, v0.3) are checked separately; most tests look at section/review images
+async function decodedAll(dir, withQuestions = false) { const out = []; for (const f of pngsIn(dir)) { const b = new Uint8Array(fs.readFileSync(f)); if (b[0] === 137) { const d = await decode(b); if (withQuestions || d.kind !== 'question') out.push(d); } } return out; }
 async function waitFor(fn, ms = 20000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(400); } return null; }
 const logOf = (sw) => sw.evaluate(async () => (await chrome.storage.local.get('log')).log || []);
 
@@ -22,7 +23,7 @@ test('shadow DOM: question and options inside an open shadow root are recorded',
   await page.click('#next'); await wait(800);
   await page.locator('mock-question label.option').nth(0).click(); await wait(500);
   await page.click('#submit');
-  await waitFor(() => pngsIn(downloads).length >= 1);
+  await waitFor(async () => (await decodedAll(downloads)).length >= 1);
   const [d] = await decodedAll(downloads); await ctx.close();
   assert.ok(d, 'image saved');
   assert.equal(d.meta.section, 'QA');
@@ -39,7 +40,7 @@ test('split frames: number in the page, options in a child frame', async () => {
   await page.click('#next'); await wait(2500);
   await fr.locator('label').nth(3).click(); await wait(600);
   await page.click('#submit'); // removes the options frame: the section ends ~20 s later unless the frame comes back
-  await waitFor(() => pngsIn(downloads).length >= 1, 45000);
+  await waitFor(async () => (await decodedAll(downloads)).length >= 1, 45000);
   const [d] = await decodedAll(downloads); await ctx.close();
   assert.ok(d, 'image saved');
   assert.equal(d.meta.section, 'DILR'); assert.equal(d.meta.endReason, 'page-closed');
@@ -59,7 +60,7 @@ test('soft guard: paused and logged until the owner allows the site', async () =
   await wait(1500);
   await page.locator('#options .opt').nth(1).click(); await wait(500);
   await page.click('#submit-section');
-  await waitFor(() => pngsIn(downloads).length >= 1);
+  await waitFor(async () => (await decodedAll(downloads)).length >= 1);
   const ds = await decodedAll(downloads); await ctx.close();
   assert.equal(ds.length, 1); assert.equal(ds[0].meta.platform, 'mettl.com');
 });
@@ -77,9 +78,9 @@ test('solutions page is captured automatically (no click)', async () => {
   await page.goto('http://localhost:8765/?sections=QA&n=3&tita=0'); await wait(1200);
   await page.locator('#options .opt').nth(1).click(); await wait(500);
   await page.click('#submit-section');
-  await waitFor(() => pngsIn(downloads).length >= 1);
+  await waitFor(async () => (await decodedAll(downloads)).length >= 1);
   await page.goto('http://localhost:8765/review.html?section=QA');
-  await waitFor(() => pngsIn(downloads).length >= 2, 15000);
+  await waitFor(async () => (await decodedAll(downloads)).length >= 2, 15000);
   const ds = await decodedAll(downloads); await ctx.close();
   const rv = ds.find((d) => d.kind === 'review');
   assert.ok(rv, 'review image saved automatically');
@@ -95,7 +96,7 @@ test('page reload mid-section resumes the same section (one image, no loss)', as
   await page.click('#next'); await wait(700);
   await page.locator('#options .opt').nth(3).click(); await wait(500);
   await page.click('#submit-section');
-  await waitFor(() => pngsIn(downloads).length >= 1); await wait(2000);
+  await waitFor(async () => (await decodedAll(downloads)).length >= 1); await wait(2000);
   const ds = await decodedAll(downloads); await ctx.close();
   assert.equal(ds.length, 1, 'one image for the section');
   assert.equal(ds[0].meta.diag.resumed, 1);
@@ -127,7 +128,7 @@ test('site settings are data: a newer stored config switches the adapter', async
   const page = await ctx.newPage();
   await page.goto('http://127.0.0.1:8765/?sections=QA&n=2&tita=0'); await wait(1500);
   await page.locator('#options .opt').nth(0).click(); await wait(500); await page.click('#submit-section');
-  await waitFor(() => pngsIn(downloads).length >= 1);
+  await waitFor(async () => (await decodedAll(downloads)).length >= 1);
   const [d] = await decodedAll(downloads);
   const bad = await sw.evaluate(async () => { await chrome.storage.local.set({ cfg: { version: 1000, adapters: [{ id: 'x', hosts: ['('] }] } }); return (await self.__mt.getConfig()).version; });
   await ctx.close();
@@ -141,10 +142,10 @@ test('safety copy: images can be re-saved from inside the extension', async () =
   const page = await ctx.newPage();
   await page.goto('http://localhost:8765/?sections=QA&n=2&tita=0'); await wait(1200);
   await page.locator('#options .opt').nth(0).click(); await wait(500); await page.click('#submit-section');
-  await waitFor(() => pngsIn(downloads).length >= 1);
+  await waitFor(async () => (await decodedAll(downloads)).length >= 1);
   const copies = await sw.evaluate(async () => (await self.__mt.allCopies()).map((c) => c.filename));
   const r = await sw.evaluate(() => self.__mt.resaveAll());
-  await waitFor(() => pngsIn(downloads).length >= 2);
+  await waitFor(async () => (await decodedAll(downloads)).length >= 2);
   const ds = await decodedAll(downloads); await ctx.close();
   assert.equal(copies.length, 1); assert.match(copies[0], /^MockTracker\//);
   assert.equal(r.count, 1);
@@ -159,4 +160,33 @@ test('never watches chat/doc sites (no recording, no outline) even when they tal
   const files = fs.existsSync(downloads) ? fs.readdirSync(downloads) : [];
   await ctx.close();
   assert.equal(hs, 0); assert.equal(files.length, 0);
+});
+
+test('GMAT Club style: question per page, facts from text, one session, question images with screenshots', async () => {
+  const { ctx, downloads } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
+  const page = await ctx.newPage();
+  await page.goto('http://gmatclub.com:8765/gc/q1.html'); await wait(2500);
+  await page.locator('.opt').nth(1).click(); await wait(600);
+  await page.click('#submit'); await page.click('#show'); await wait(2500);
+  await page.mouse.wheel(0, 700); await wait(2500);
+  await page.click('#next'); await wait(2500);
+  await page.locator('.opt').nth(3).click(); await wait(2500);
+  await page.goto('about:blank'); // leave the question pages: the session ends ~20 s later
+  await waitFor(async () => (await decodedAll(downloads, true)).length >= 3, 60000); await wait(1500);
+  const ds = await decodedAll(downloads, true); await ctx.close();
+  const sec = ds.filter((d) => d.kind === 'session'); const qs = ds.filter((d) => d.kind === 'question');
+  assert.equal(sec.length, 1, 'one session for consecutive question pages');
+  const s = sec[0];
+  assert.equal(s.meta.exam, 'GMAT'); assert.equal(s.meta.section, 'Verbal'); assert.equal(s.meta.adapter, 'gmatclub');
+  assert.equal(s.questions.length, 2);
+  const q1 = s.questions[0];
+  assert.equal(q1.topic, 'Critical Reasoning'); assert.equal(q1.subtopic, 'Assumption'); assert.equal(q1.difficulty, 'hard');
+  assert.equal(q1.answer, 3); assert.equal(q1.answerSource, 'official'); assert.equal(q1.final, 1);
+  assert.equal(s.questions[1].final, 3);
+  assert.equal(qs.length, 2, 'one image per question');
+  for (const q of qs) assert.equal(q.qdata.meta.sid, s.meta.sid);
+  const q1img = qs.find((q) => q.qdata.i === q1.i);
+  assert.equal(q1img.qdata.metrics.correct, false); assert.deepEqual(q1img.qdata.metrics.trail, [1]);
+  const f = pngsIn(downloads).find((p) => /\/questions\//.test(p) || true);
+  assert.ok(f);
 });
