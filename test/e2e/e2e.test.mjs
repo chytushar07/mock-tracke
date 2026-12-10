@@ -14,7 +14,7 @@ test.before(async () => { srv = await serve(); });
 test.after(() => srv.close());
 
 // question images (one per question, v0.3) are checked separately; most tests look at section/review images
-async function decodedAll(dir, withQuestions = false) { const out = []; for (const f of listPngs(dir)) { const d = await decode(new Uint8Array(fs.readFileSync(f))); if (withQuestions || d.kind !== 'question') out.push(d); } return out; }
+async function decodedAll(dir, withQuestions = false) { const out = []; for (const f of listPngs(dir)) { const b = new Uint8Array(fs.readFileSync(f)); if (b[0] !== 137) continue; /* skip the section's index.html */ const d = await decode(b); if (withQuestions || d.kind !== 'question') out.push(d); } return out; }
 async function waitFiles(dir, n, ms = 20000) { const t = Date.now(); while (Date.now() - t < ms) { if ((await decodedAll(dir).catch(() => [])).length >= n) { await wait(500); return; } await wait(300); } }
 const pick = (page, k) => page.locator('#options .opt').nth(k).click();
 const next = (page) => page.click('#next');
