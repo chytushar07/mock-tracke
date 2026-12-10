@@ -224,3 +224,19 @@ test('Pause really stops (no auto-restart), Start resumes; the switch survives a
   assert.equal(afterStart, 1, 'Start resumes recording');
   assert.equal(stillPaused, true, 'paused stays paused after restarting Chrome');
 });
+
+test('screenshot waits until the question is scrolled into view, and is cropped to it', async () => {
+  const { ctx, downloads } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
+  const page = await ctx.newPage();
+  await page.goto('http://gmatclub.com:8765/gc/q3.html'); await wait(2500); // question is below a tall banner
+  await page.mouse.wheel(0, 1500); await wait(2500);
+  await page.locator('.gc-q-option').nth(0).click(); await wait(1500);
+  await page.goto('about:blank');
+  await waitFor(async () => (await decodedAll(downloads, true)).some((d) => d.kind === 'question'), 60000); await wait(1000);
+  const q = (await decodedAll(downloads, true)).find((d) => d.kind === 'question');
+  const file = fs.readdirSync(downloads).map((f) => path.join(downloads, f)).find((f) => { const b = fs.readFileSync(f); return b[0] === 137 && b.includes(Buffer.from('mkQn')); });
+  await ctx.close();
+  assert.ok(q && file);
+  const b = fs.readFileSync(file); const w = b.readUInt32BE(16), h = b.readUInt32BE(20);
+  assert.ok(h < 700, `cropped to the question, not the whole window (height ${h})`); assert.ok(w <= 1000);
+});

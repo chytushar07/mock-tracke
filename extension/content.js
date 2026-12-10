@@ -270,6 +270,9 @@
         const b = el.getBoundingClientRect(), pad = 12;
         const x0 = Math.max(0, b.left - pad), y0 = Math.max(0, b.top - pad), x1 = Math.min(innerWidth, b.right + pad), y1 = Math.min(innerHeight, b.bottom + pad);
         if (x1 - x0 > 200 && y1 - y0 > 120) rect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0, vw: innerWidth, vh: innerHeight };
+        // question not (enough) on screen yet, e.g. the page opened at its header: wait for the student to scroll to it
+        const visible = Math.max(0, y1 - y0), wanted = Math.min(b.height, innerHeight * 0.5);
+        if (!rect || visible < wanted * 0.8) { shotCount.set(i, Math.max(0, (shotCount.get(i) || 1) - 1)); ui.hideFor(false); lastShotY = -1e9; return; }
       }
       await Promise.race([send({ type: 'shot', sid, i, k: n, rect }), new Promise((r) => setTimeout(r, 8000))]);
       ui.hideFor(false);
@@ -405,6 +408,7 @@
     let host = null, pill = null, toastEl = null, mini = false, hidden = false;
     const mount = () => {
       if (host || !document.body) return;
+      document.querySelectorAll('[data-mock-tracker]').forEach((e) => e.remove());
       host = document.createElement('div'); host.setAttribute('data-mock-tracker', '');
       host.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:2147483647;pointer-events:none';
       const root = host.attachShadow({ mode: 'closed' });
@@ -422,6 +426,7 @@
     const show = () => { if (host) host.style.display = hidden ? 'none' : ''; };
     return {
       update() {
+        if (!chrome.runtime?.id) { host?.remove(); host = null; return; } // this copy of the extension was replaced by an update
         if (!S) { if (pill) pill.style.display = 'none'; return; }
         mount(); if (!pill) return;
         pill.style.display = '';
