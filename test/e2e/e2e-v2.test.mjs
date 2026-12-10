@@ -112,7 +112,7 @@ test('half-detected test page saves a page outline without question text', async
   const j = JSON.parse(fs.readFileSync(f, 'utf8'));
   assert.match(j.reason, /half-detected/);
   assert.ok(JSON.stringify(j.skeleton).includes('"canvas"'));
-  assert.ok(!JSON.stringify(j).includes('Options drawn on a canvas'), 'no page text beyond short labels');
+  assert.ok(!JSON.stringify(j).includes('drawn on a canvas'), 'no page text beyond short labels');
   assert.ok(lg.some((e) => e.kind === 'diag'));
 });
 
@@ -149,4 +149,14 @@ test('safety copy: images can be re-saved from inside the extension', async () =
   assert.equal(copies.length, 1); assert.match(copies[0], /^MockTracker\//);
   assert.equal(r.count, 1);
   assert.equal(ds.length, 2); assert.equal(ds[0].meta.sid, ds[1].meta.sid, 'same section, so the website keeps one');
+});
+
+test('never watches chat/doc sites (no recording, no outline) even when they talk about mock questions', async () => {
+  const { ctx, downloads, sw } = await launch(undefined, ['--host-resolver-rules=MAP claude.ai 127.0.0.1']);
+  const page = await ctx.newPage();
+  await page.goto('http://claude.ai:8765/chat-like.html'); await wait(20000);
+  const hs = await sw.evaluate(async () => (await self.__mt.headers()).length);
+  const files = fs.existsSync(downloads) ? fs.readdirSync(downloads) : [];
+  await ctx.close();
+  assert.equal(hs, 0); assert.equal(files.length, 0);
 });

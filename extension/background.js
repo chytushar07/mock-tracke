@@ -244,6 +244,12 @@ async function allowSite(host, tabId) {
   return { ok: true };
 }
 async function onDiag(msg) {
+  // at most one automatic outline per site per day (manual ones from the popup always save)
+  if (!/^manual/.test(msg.reason || '')) {
+    const { diagSeen = {} } = await store.get('diagSeen'); const key = msg.host;
+    if (Date.now() - (diagSeen[key] || 0) < 864e5) return { ok: true, skipped: true };
+    diagSeen[key] = Date.now(); await store.set({ diagSeen });
+  }
   const now = new Date(); const p = (n) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
   const body = { kind: 'mocktracker-diagnostic', v: 1, at: now.toISOString(), ext: chrome.runtime.getManifest().version, ...msg, type: undefined };

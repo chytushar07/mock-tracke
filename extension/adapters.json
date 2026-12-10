@@ -1,16 +1,40 @@
 {
   "version": 2,
   "updated": "2026-12-10",
-  "notes": "DATA ONLY. Fetched daily by the extension from GitHub, so site fixes arrive without reinstalling. hosts are regex strings. Fields: see extension/README-adapters.md. softGuard hosts ask before recording; extraHardGuard can only ADD hard blocks (the built-in hard list in guard.js cannot be loosened remotely).",
+  "notes": "DATA ONLY. Fetched daily by the extension from GitHub, so site fixes arrive without reinstalling. hosts are regex strings. Fields: see extension/README-adapters.md. softGuard hosts ask before recording; extraHardGuard can only ADD hard blocks (the built-in hard list in guard.js cannot be loosened remotely). ignoreHosts: regexes for sites the extension should never watch (adds to the built-in list).",
   "adapters": [
     {
-      "id": "fake-cat", "hosts": ["^localhost$"], "exam": null,
-      "question": "#question", "label": "#q-label", "stem": "#q-stem", "options": "#options .opt",
-      "selected": ".opt:has(input:checked)", "tita": "#tita", "section": "#section-tabs .active",
-      "mock": "#mock-name", "mark": "#q-label.marked", "submit": "#submit-section, #submit-test",
-      "review": { "item": ".review-item", "label": ".r-label", "correct": ".r-correct", "yours": ".r-yours", "time": ".r-time", "solution": ".r-solution" }
+      "id": "fake-cat",
+      "hosts": [
+        "^localhost$"
+      ],
+      "exam": null,
+      "question": "#question",
+      "label": "#q-label",
+      "stem": "#q-stem",
+      "options": "#options .opt",
+      "selected": ".opt:has(input:checked)",
+      "tita": "#tita",
+      "section": "#section-tabs .active",
+      "mock": "#mock-name",
+      "mark": "#q-label.marked",
+      "submit": "#submit-section, #submit-test",
+      "review": {
+        "item": ".review-item",
+        "label": ".r-label",
+        "correct": ".r-correct",
+        "yours": ".r-yours",
+        "time": ".r-time",
+        "solution": ".r-solution"
+      }
     }
   ],
-  "softGuard": ["(^|\\.)mettl\\.com$", "(^|\\.)hackerearth\\.com$", "(^|\\.)testpad\\.", "(^|\\.)tcsion\\.com$"],
-  "extraHardGuard": []
+  "softGuard": [
+    "(^|\\.)mettl\\.com$",
+    "(^|\\.)hackerearth\\.com$",
+    "(^|\\.)testpad\\.",
+    "(^|\\.)tcsion\\.com$"
+  ],
+  "extraHardGuard": [],
+  "ignoreHosts": []
 }

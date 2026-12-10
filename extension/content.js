@@ -10,6 +10,10 @@
 
   // config (site adapters etc.) is data refreshed daily by the service worker; bundled copy as fallback
   const cfg = (await Promise.race([send({ type: 'config' }), new Promise((r) => setTimeout(() => r(null), 1500))]))?.config || self.MT_BUNDLED_CONFIG || { adapters: [] };
+  // sites that are never mock tests (chat apps, docs, mail, code hosting, video): do nothing at all there
+  const IGNORE = [/(^|\.)claude\.ai$/, /(^|\.)anthropic\.com$/, /(^|\.)chatgpt\.com$/, /(^|\.)openai\.com$/, /(^|\.)gemini\.google\.com$/, /(^|\.)docs\.google\.com$/, /(^|\.)mail\.google\.com$/, /(^|\.)github\.com$/, /(^|\.)github\.io$/, /(^|\.)youtube\.com$/, /(^|\.)whatsapp\.com$/, /(^|\.)notion\.so$/, /(^|\.)reddit\.com$/, /(^|\.)outlook\.(live|office)\.com$/];
+  const ignoredByConfig = (cfg.ignoreHosts || []).some((h) => { try { return new RegExp(h, 'i').test(host); } catch { return false; } });
+  if (IGNORE.some((r) => r.test(host)) || ignoredByConfig) return;
   const g = self.MT_GUARD.check(host, navigator.userAgent, cfg);
   if (g.level === 'hard') { if (IS_TOP) send({ type: 'guard', host, level: 'hard', rule: g.rule }); return; }
   if (g.level === 'soft') {
@@ -227,7 +231,7 @@
       seenOk = ok || (forced && (st.label || st.opt.els.length >= 2)) ? seenOk + 1 : 0;
       if (seenOk >= 2) { start(st.section); return; }
       // stuck half-detected on a page that looks like a test: save an outline (no question text) so it can be fixed
-      const partial = !ok && (!!st.label || st.opt.els.length >= 2) && looksLikeTest();
+      const partial = !ok && st.opt.els.length >= 2 && looksLikeTest();
       if (!partial) partialSince = null; else partialSince ??= t0;
       if (partial && !diagSent && t0 - partialSince > 15000) { diagSent = true; sendDiag(`half-detected: label=${!!st.label} options=${st.opt.els.length} tita=${!!st.tita}`, st); }
       return;
