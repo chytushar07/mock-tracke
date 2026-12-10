@@ -166,6 +166,8 @@ test('GMAT Club style: question per page, facts from text, one session, question
   const { ctx, downloads } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
   const page = await ctx.newPage();
   await page.goto('http://gmatclub.com:8765/gc/q1.html'); await wait(2500);
+  assert.equal(await page.locator('[data-mock-tracker]').count(), 1, 'on-page recording indicator is shown');
+  assert.equal(await page.locator('[data-mock-tracker]').isVisible(), true);
   await page.locator('.gc-q-option').nth(1).click(); await wait(600);
   await page.click('#submit'); await wait(2500);
   await page.mouse.wheel(0, 700); await wait(2500);

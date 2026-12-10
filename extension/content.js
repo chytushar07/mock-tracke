@@ -213,6 +213,8 @@
       meta: r?.meta || { sid, exam: inferExam(section), platform: host, mock: AD.mockName || (AD.mock ? txt(q1(AD.mock)) : '') || document.title.slice(0, 80), section, startUtc: new Date(now()).toISOString(), tzOffsetMin: -new Date().getTimezoneOffset(), adapter: AD.id, url } };
     S.meta.diag = { cfg: cfg.version ?? null, frame: IS_TOP ? 'top' : 'child', tickErrors: 0, resumed: (S.meta.diag?.resumed || 0) + (r?.sid ? 1 : 0) };
     if (r?.idx) for (const [k, v] of Object.entries(r.idx)) S.idx.set(k, v);
+    if (!r?.sid) ui.toast(`Recording started${S.section ? ' · ' + S.section : ''}`, 'ok');
+    ui.update();
     if (r?.sid) { S.lastT = Math.max(0, now() - S.t0); S.strings = new Array(r.stringsCount || 0).fill(null); send({ type: 'log', kind: 'resume', host, msg: `Resumed section ${S.section || ''} (${sid.slice(0, 8)}) after a reload` }); }
     flush(true);
   }
@@ -224,6 +226,7 @@
     await flush(false, s);
     for (const m of s.retry || []) await send(m);
     await send({ type: 'end', sid: s.sid, reason });
+    ui.toast(`Section saved · ${s.section || 'section'} · ${s.qs.size} question${s.qs.size === 1 ? '' : 's'}`, 'ok');
   }
   async function flush(first, s = S) {
     if (!s) return;
@@ -253,7 +256,12 @@
     if (!S || !IS_TOP && window.innerHeight < 300) return;
     const n = shotCount.get(i) || 0; if (n >= 3) return;
     shotCount.set(i, n + 1); lastShotY = scrollY; const sid = S.sid;
-    setTimeout(() => { if (S && S.sid === sid && S.cur === i && !document.hidden) send({ type: 'shot', sid, i, k: n }); }, delay);
+    setTimeout(async () => {
+      if (!(S && S.sid === sid && S.cur === i && !document.hidden)) return;
+      ui.hideFor(true); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await Promise.race([send({ type: 'shot', sid, i, k: n }), new Promise((r) => setTimeout(r, 3000))]);
+      ui.hideFor(false);
+    }, delay);
   }
   function enterQuestionContent(st, i) {
     applyFacts(st, i);
@@ -374,6 +382,44 @@
   // unless the same page comes back within 20 s (a reload resumes the same section)
   addEventListener('pagehide', () => { if (S) { flush(); send({ type: 'detached', sid: S.sid }); } });
 
+  // ---------------- on-page indicator: you always know whether it's recording ----------------
+  const ui = (() => {
+    let host = null, pill = null, toastEl = null, mini = false, hidden = false;
+    const mount = () => {
+      if (host || !document.body) return;
+      host = document.createElement('div'); host.setAttribute('data-mock-tracker', '');
+      host.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:2147483647;pointer-events:none';
+      const root = host.attachShadow({ mode: 'closed' });
+      root.innerHTML = `<style>
+        .p{pointer-events:auto;display:flex;align-items:center;gap:8px;font:600 12px/1 system-ui,Segoe UI,sans-serif;color:#fff;background:#1b1d26;border-radius:999px;padding:7px 12px 7px 10px;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer;user-select:none;opacity:.92}
+        .p:hover{opacity:1}.d{width:10px;height:10px;border-radius:50%;background:#e53935;animation:b 1.4s infinite}.mini .t{display:none}.mini{padding:7px}
+        .t{white-space:nowrap}.toast{pointer-events:none;margin-top:8px;font:600 12px system-ui,Segoe UI,sans-serif;color:#fff;background:#2e7d32;border-radius:8px;padding:8px 12px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+        .toast.warn{background:#b26a00}@keyframes b{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.d{animation:none}}
+      </style><div class="p" title="Mock Tracker is recording. Click to shrink."><span class="d"></span><span class="t"></span></div><div class="toast" hidden></div>`;
+      pill = root.querySelector('.p'); toastEl = root.querySelector('.toast');
+      pill.addEventListener('click', (e) => { e.stopPropagation(); mini = !mini; pill.classList.toggle('mini', mini); });
+      document.documentElement.appendChild(host);
+    };
+    const show = () => { if (host) host.style.display = hidden ? 'none' : ''; };
+    return {
+      update() {
+        if (!S) { if (pill) pill.style.display = 'none'; return; }
+        mount(); if (!pill) return;
+        pill.style.display = '';
+        const sec = Math.round(Math.max(0, now() - S.t0) / 1000);
+        const q = S.cur !== null ? (S.qs.get(S.cur)?.label ?? '') : '';
+        pill.querySelector('.t').textContent = `Recording${S.section ? ' · ' + S.section : ''}${q ? ' · Q' + q : ''} · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+      },
+      toast(msg, kind = 'ok') {
+        mount(); if (!toastEl) return;
+        toastEl.textContent = msg; toastEl.className = 'toast' + (kind === 'warn' ? ' warn' : ''); toastEl.hidden = false;
+        clearTimeout(toastEl._t); toastEl._t = setTimeout(() => { toastEl.hidden = true; }, 5000);
+      },
+      hideFor(h) { hidden = h; show(); },
+    };
+  })();
+  setInterval(() => ui.update(), 1000);
+
   lastTick = now(); lastInput = now();
   // ---------------- timers ----------------
   setInterval(() => {
@@ -459,6 +505,7 @@
 
   chrome.runtime.onMessage.addListener((msg, _s, reply) => {
     if (msg?.type === 'toggle') { if (S) { end('manual'); forced = false; } else { forced = true; } reply({ ok: true }); }
+    else if (msg?.type === 'saved' && IS_TOP) { ui.toast(msg.text, msg.ok === false ? 'warn' : 'ok'); }
     else if (msg?.type === 'sharedLabel') { if (msg.text) shared = { text: msg.text, num: msg.num, section: msg.section, at: Date.now() }; }
     else if (msg?.type === 'diagnose') { sendDiag('manual: owner says this page is not recording correctly'); reply({ ok: true }); }
     else if (msg?.type === 'status') { reply({ recording: !!S, sid: S?.sid, section: S?.section, questions: S?.qs.size || 0, adapter: AD.id }); }

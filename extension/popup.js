@@ -8,8 +8,9 @@ async function refresh() {
   if (!st) { box.textContent = 'Extension is starting…'; return; }
   if (st.guard?.level === 'hard') { box.className = 's grd'; box.textContent = `Exam guard: ${st.guard.host} is real exam software. It is never recorded.`; }
   else if (st.guard?.level === 'soft') { box.className = 's grd'; box.textContent = `Paused: ${st.guard.host} also runs real exams. If this is a practice test, you can allow it.`; $('allow').hidden = false; }
-  else if (st.recording.length) { box.className = 's rec'; box.textContent = `Recording${st.recording[0].section ? ' ' + st.recording[0].section : ''}: everything is being saved.`; }
+  else if (st.recording.length) { box.className = 's rec'; box.textContent = `● Recording${st.recording[0].section ? ' ' + st.recording[0].section : ''}: everything is being saved.`; }
   else box.textContent = 'Not recording this tab. Recording starts by itself when a mock question appears.';
+  $('toggle').textContent = st.recording.length ? 'Stop recording now (Alt+Shift+M)' : 'Start recording this tab (Alt+Shift+M)';
   if (st.pending) box.textContent += ` (${st.pending} image(s) being saved)`;
   const w = $('warn'); w.hidden = !st.warnings.length; w.textContent = st.warnings.map((x) => x.msg).slice(-2).join(' ');
   const ul = $('recent'); ul.textContent = '';

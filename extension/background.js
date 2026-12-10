@@ -86,7 +86,7 @@ function idb() {
 let shotQ = Promise.resolve(), lastShotAt = 0;
 const SHOT_W = 1000, MAX_SHOTS = 3;
 function onShot(msg, sender) {
-  shotQ = shotQ.then(async () => {
+  const done = shotQ = shotQ.then(async () => {
     const tab = sender.tab; if (!tab) return;
     const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
     if (active?.id !== tab.id) return; // never capture a different tab
@@ -97,7 +97,7 @@ function onShot(msg, sender) {
     const d = await idb();
     await new Promise((res) => { const t = d.transaction('shots', 'readwrite'); t.objectStore('shots').put({ key: `${msg.sid}|${msg.i}|${msg.k}`, sid: msg.sid, i: msg.i, k: msg.k, blob, at: Date.now() }); t.oncomplete = res; t.onerror = res; });
   }).catch((e) => log({ level: 'warn', kind: 'shot', msg: 'Screenshot failed: ' + e.message }, 'shotfail', 600e3));
-  return Promise.resolve({ ok: true });
+  return done.then(() => ({ ok: true }));
 }
 async function shotsFor(sid) {
   const d = await idb();
@@ -158,6 +158,10 @@ async function maybeUpdate() {
   chrome.runtime.reload();
 }
 
+// ---------- toolbar badge: REC while recording, a tick when saved, OFF on exam software ----------
+async function badge(tabId, text, color) { if (tabId == null) return; try { await chrome.action.setBadgeText({ tabId, text }); if (color) await chrome.action.setBadgeBackgroundColor({ tabId, color }); } catch { /* tab gone */ } }
+const tell = (tabId, text, ok = true) => { if (tabId != null) chrome.tabs.sendMessage(tabId, { type: 'saved', text, ok }).catch(() => {}); };
+
 // ---------- journal ----------
 async function onFlush(msg, tabId) {
   await store.set({ [`c:${msg.sid}:${msg.seq}`]: { events: msg.events, cursor: msg.cursor, strings: msg.strings, questions: msg.questions } });
@@ -165,6 +169,7 @@ async function onFlush(msg, tabId) {
     const k = `j:${msg.sid}`; const h = (await store.get(k))[k] || { status: 'recording', seqs: [], created: Date.now() };
     if (h.status !== 'recording') return;
     h.meta = msg.meta; h.tabId = tabId; h.lastActivity = Date.now(); delete h.detachedAt;
+    if (!h.badged) { h.badged = true; badge(tabId, 'REC', '#d32f2f'); }
     if (!h.seqs.includes(msg.seq)) h.seqs.push(msg.seq);
     await store.set({ [k]: h });
   });
@@ -199,7 +204,10 @@ async function finalize(sid, reason, recovered = false) {
       h.downloadId = id; await store.set({ [k]: h, [`dl:${id}`]: sid });
     } catch (e) { h.status = 'failed'; h.error = String(e); await store.set({ [k]: h }); return; }
     await remember(meta, questions, filename);
-    saveQuestionImages(meta, questions, events).catch((e) => log({ level: 'warn', kind: 'question', msg: 'Question images failed: ' + e.message }));
+    badge(h.tabId, '✓', '#2e7d32'); setTimeout(() => badge(h.tabId, ''), 8000);
+    saveQuestionImages(meta, questions, events)
+      .then((n) => tell(h.tabId, `Saved to Downloads › MockTracker · ${meta.section || 'section'} · ${questions.length} question${questions.length === 1 ? '' : 's'}${n ? ` + ${n} question image${n === 1 ? '' : 's'}` : ''}`))
+      .catch((e) => { log({ level: 'warn', kind: 'question', msg: 'Question images failed: ' + e.message }); tell(h.tabId, 'Section saved, but question images failed (see the log)', false); });
   });
 }
 async function cleanup(sid, seqs) { await store.remove([`j:${sid}`, ...seqs.map((s) => `c:${sid}:${s}`)]); }
@@ -308,6 +316,7 @@ async function onReview(msg) {
 const guardedTabs = new Map();
 async function onGuard(msg, tabId) {
   guardedTabs.set(tabId, { host: msg.host, level: msg.level, rule: msg.rule });
+  badge(tabId, msg.level === 'hard' ? 'OFF' : 'ASK', msg.level === 'hard' ? '#616161' : '#b26a00');
   log({ kind: 'guard', level: 'warn', msg: msg.level === 'hard' ? `Not recording on ${msg.host}: real exam software (rule ${msg.rule}). This is never recorded.` : `Paused on ${msg.host}: this platform also runs real exams (rule ${msg.rule}). Use "Record anyway on this site" if it is practice.` }, 'guard:' + msg.host);
   return { ok: true };
 }
