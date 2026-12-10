@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mock Tracker</title>
+<meta name="claude:search" content="A study tracker for CAT and GMAT practice mocks. You drop in the images the Mock Tracker browser extension saves after each section, and the page reads the data inside them, shows each section as an answer sheet of bubbles, topic accuracy, error patterns and a weekly trend, and asks Claude for a coaching report. Looks like a printed OMR answer sheet.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a serious study tool; calm, exact, encouraging.
+   IDEA: the OMR answer sheet you fill in at a real exam centre.
+   PICTURE: the selected section drawn as a sheet of bubbles: filled = right, crossed = wrong, empty = skipped; bar = time.
+   COLOUR and TYPE: white paper, dark ink, OMR magenta print for structure; Plex Sans Condensed like form lettering.
+   LAYOUT: header strip, sheet + question detail, then report, topics, patterns, trend. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#15131a);--paper:light-dark(#fff7fa,#1e1a22);--ink:light-dark(#1b1d26,#ecebf2);--muted:light-dark(#5d6070,#a9a8b8);--omr:light-dark(#c2185b,#f06292);--omr-soft:light-dark(#f8d7e4,#4a2236);--right:light-dark(#1b1d26,#ecebf2);--wrong:light-dark(#d32f2f,#ff6b6b);--line:light-dark(#ead0dc,#3a2c36)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"IBM Plex Sans Condensed","IBM Plex Sans",sans-serif;font-weight:700;line-height:1.1;text-wrap:balance;margin:0}
+.band{padding:clamp(24px,4vw,48px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+.muted{color:var(--muted)}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+button,select,input{font:inherit}button{min-height:44px;border-radius:8px;border:1.5px solid var(--omr);background:var(--bg);color:var(--ink);padding:0 16px;cursor:pointer}
+button:focus-visible,select:focus-visible,label:focus-within{outline:3px solid var(--omr);outline-offset:2px}button:disabled{opacity:.5;cursor:default}
+.primary{background:var(--omr);color:#fff;border-color:var(--omr);font-weight:600}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+header{background:var(--omr);color:#fff}header .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:end;justify-content:space-between}
+header h1{font-size:clamp(32px,5vw,48px)}header p{margin:6px 0 0;max-width:60ch;opacity:.92}
+.kpis{display:flex;flex-wrap:wrap;gap:8px 28px}.kpi b{display:block;font:700 clamp(24px,3vw,32px)/1 "IBM Plex Sans Condensed",sans-serif}.kpi span{font-size:13px;opacity:.9}
+</style>
+<header class="band"><div class="wrap">
+  <div><h1>Mock Tracker</h1><p>Every section you practise, read straight from the images the extension saves. Drop them in after each mock.</p></div>
+  <div class="kpis" aria-live="polite">
+    <div class="kpi"><b id="kpi-sessions">0</b><span>sections</span></div>
+    <div class="kpi"><b id="kpi-questions">0</b><span>questions</span></div>
+    <div class="kpi"><b id="kpi-acc">–</b><span>accuracy</span></div>
+    <div class="kpi"><b id="kpi-changes">–</b><span>answer changes per question</span></div>
+  </div>
+</div></header>
+
+<style>
+#drop{border:2px dashed var(--omr);border-radius:14px;background:var(--paper);padding:20px;display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center}
+#drop.over{background:var(--omr-soft)}#drop .lab{flex:1 1 260px}#drop .lab b{font-size:18px}
+.filebtn{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid var(--omr);cursor:pointer;background:var(--bg)}
+.filebtn input{position:absolute;opacity:0;width:1px;height:1px}
+#prog{width:100%;accent-color:var(--omr)}#progmsg,#labelmsg,#storemsg{font-size:14px;margin:8px 0 0}
+</style>
+<section class="band" style="padding-bottom:0"><div class="wrap">
+  <div id="drop">
+    <div class="lab"><b>Drop your MockTracker folder or images here</b><br><span class="muted">Section images and review images, any number at once. Images already uploaded are skipped.</span></div>
+    <label class="filebtn">Choose folder<input id="folder" type="file" webkitdirectory multiple></label>
+    <label class="filebtn">Choose images<input id="files" type="file" accept="image/png" multiple></label>
+    <button id="labelbtn" type="button" hidden>Classify questions by topic</button>
+  </div>
+  <progress id="prog" value="0" max="1" hidden></progress>
+  <p id="progmsg" aria-live="polite"></p><p id="labelmsg" class="muted" aria-live="polite"></p><p id="storemsg" class="muted"></p>
+</div></section>
+
+<style>
+#empty .sheet{opacity:.55}
+.sheetwrap{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:860px){.sheetwrap{grid-template-columns:minmax(0,1fr)}}
+.paper{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:18px}
+.paper h2{font-size:clamp(24px,3vw,32px)}#sheet-sub{margin:4px 0 14px;font-size:14px}
+.sheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px}
+.q{position:relative;display:grid;justify-items:center;gap:2px;padding:8px 2px 6px;min-height:92px;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
+.q::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:calc(var(--t,0)*100%);background:var(--omr)}
+.qn{font:700 13px "IBM Plex Sans Condensed",sans-serif;color:var(--omr)}
+.bub{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;border:2px solid var(--omr);font:700 15px "IBM Plex Sans Condensed",sans-serif;color:var(--omr)}
+.q.right .bub{background:var(--right);border-color:var(--right);color:var(--bg)}
+.q.wrong .bub{border-color:var(--wrong);color:var(--wrong);background:repeating-linear-gradient(45deg,transparent 0 6px,color-mix(in srgb,var(--wrong) 18%,transparent) 6px 8px)}
+.q.pending .bub{border-style:dashed}.q.skip .bub{color:transparent}
+.qt{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.chg{position:absolute;top:4px;right:6px;font-size:11px;color:var(--omr);font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;margin-top:12px;color:var(--muted)}
+#qdetail h3{font-size:20px;margin-bottom:8px}#qdetail dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin:0;font-size:14px}
+#qdetail dt{color:var(--muted)}#qdetail dd{margin:0}.tags{color:var(--wrong);font-weight:600;font-size:14px}.stem{font-size:14px;max-height:12em;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--line);padding-top:8px}
+select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px;max-width:100%}
+</style>
+<section id="empty" class="band"><div class="wrap sheetwrap">
+  <div class="paper">
+    <h2>Your first answer sheet appears here</h2>
+    <p class="muted">Install the extension, take a mock in Chrome or Edge, then drop the images from Downloads › MockTracker above. Each section becomes a sheet like this: filled bubbles are right, crossed are wrong, empty are skipped, and the pink line under each one is time spent.</p>
+    <div class="sheet" aria-hidden="true">
+      <div class="q right"><span class="qn">1</span><span class="bub">B</span><span class="qt">1:12</span></div>
+      <div class="q wrong" style="--t:.9"><span class="qn">2</span><span class="bub">C</span><span class="qt">3:40</span><span class="chg">↺2</span></div>
+      <div class="q skip" style="--t:.1"><span class="qn">3</span><span class="bub">·</span><span class="qt">0:20</span></div>
+      <div class="q right" style="--t:.4"><span class="qn">4</span><span class="bub">D</span><span class="qt">1:35</span></div>
+      <div class="q pending" style="--t:.5"><span class="qn">5</span><span class="bub">42</span><span class="qt">2:02</span></div>
+    </div>
+    <p class="muted" style="font-size:13px">Example sheet.</p>
+  </div>
+  <div class="paper"><h3>What gets recorded</h3><p class="muted">Time on each question, reading time before the first answer, every answer change, revisits, review marks, time away from the window, the question text and figures — all inside the images on your computer. This page only reads them.</p></div>
+</div></section>
+
+<main id="main" hidden>
+<section class="band"><div class="wrap">
+  <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px"><label for="pick" class="muted">Section</label><select id="pick"></select></div>
+  <div class="sheetwrap">
+    <div class="paper"><h2 id="sheet-title"></h2><p id="sheet-sub" class="muted"></p><div id="sheet" class="sheet"></div>
+      <div class="legend"><span>● filled: right</span><span>⊘ crossed: wrong</span><span>◌ dashed: no answer key yet</span><span>○ empty: skipped</span><span>↺ answer changes</span><span>pink line: time</span></div></div>
+    <div class="paper" id="qdetail" aria-live="polite"></div>
+  </div>
+</div></section>
+
+<style>
+#report{font-size:16px;max-width:70ch}#report h3{font-size:22px;margin:20px 0 6px;color:var(--omr)}#report ul{padding-left:20px}
+.reprow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.replink{border-color:var(--line);font-size:14px;min-height:36px}
+</style>
+<section class="band" style="padding-top:0"><div class="wrap paper">
+  <div class="reprow"><h2 style="margin-right:auto">Coach's report</h2><button id="reportbtn" class="primary" type="button">Write report for this section</button></div>
+  <p id="reportnote" class="muted"></p>
+  <div id="report"></div>
+  <div class="reprow" style="margin-top:12px"><span class="muted" style="font-size:14px">Earlier reports</span><span id="reports" class="reprow"></span></div>
+</div></section>
+
+<style>
+.two{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:24px}@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-weight:600;color:var(--muted)}
+.bar{display:block;height:8px;border-radius:4px;background:var(--omr);min-width:2px}td:last-child{width:22%}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;margin:10px 0;font-size:14px}.prow .bar{grid-column:1/-1}
+.fig{position:relative;min-height:260px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.grid{stroke:var(--line)}.axis{fill:var(--muted);font-size:12px}
+</style>
+<section class="band" style="padding-top:0"><div class="wrap two">
+  <div class="paper"><h2>Topics, weakest first</h2><p class="muted" style="font-size:14px">Across every section you have uploaded.</p>
+    <div class="scroll"><table id="topics" class="stack"><thead><tr><th>Exam</th><th>Topic</th><th class="num">Qs</th><th class="num">Right</th><th class="num">Avg time</th><th class="num">Changes</th><th>Accuracy</th></tr></thead><tbody></tbody></table></div>
+    <p id="topics-empty" class="muted" hidden>Topics appear once questions are classified.</p></div>
+  <div style="display:grid;gap:24px;align-content:start">
+    <div class="paper"><h2>Error patterns</h2><div id="patterns"></div></div>
+    <div class="paper"><h2>Weekly accuracy</h2><div class="fig"><svg id="trend" role="img" aria-label="Weekly accuracy by exam"></svg></div></div>
+  </div>
+</div></section>
+</main>
+
+<style>footer{border-top:6px solid var(--omr);font-size:13px}</style>
+<footer class="band"><div class="wrap muted">Your images stay on your computer and remain the master copy: this history can always be rebuilt by dropping the folder in again. Questions and answers are saved privately to your account.</div></footer>
+
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+<style>@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}td:last-child{width:auto}}</style>
+<script type="module" src="app.js"></script>
+</body></html>

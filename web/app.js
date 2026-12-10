@@ -1,0 +1,288 @@
+// Mock Tracker website: upload PNGs -> decode -> history -> Claude labels + reports.
+import { decode } from './codec/mtpng.js';
+import { History } from './codec/history.js';
+
+const $ = (s) => document.querySelector(s);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e; };
+const pct = (x) => (x == null ? '–' : Math.round(x * 100) + '%');
+const mmss = (ms) => { const s = Math.round((ms || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const LETTER = 'ABCDEF';
+const ansText = (v) => (v == null || v === '' ? '—' : typeof v === 'number' ? (LETTER[v] ?? String(v)) : String(v));
+const PATTERN = { second_guess: 'Changed away from the right answer', rush: 'Rushed and wrong', sink: 'Time sink (>2.5× median)', lucky: 'Fast lucky guess', unattempted: 'Skipped' };
+
+let H = new History();
+let db = null, uid = null, sample = null, col = null;
+let selected = null, busy = false, stopLabel = false;
+const labelBuckets = new Map(); // bucket -> {fp: [topic, sub, diff]}
+
+// ---------- storage (claude db, private per person) ----------
+const clean = (o) => JSON.parse(JSON.stringify(o));
+async function withTimeout(p, ms = 10000) { let t; try { return await Promise.race([p, new Promise((_, r) => { t = setTimeout(() => r(new Error('timeout')), ms); })]); } finally { clearTimeout(t); } }
+async function loadAll() {
+  const snap = await withTimeout(col.get(), 20000);
+  const state = { sessions: [], labels: [], pending: [], reports: [] };
+  for (const d of snap.docs) {
+    const id = d.id || d.ref?.id || ''; const v = d.data();
+    if (id.startsWith('s_')) state.sessions.push(v);
+    else if (id.startsWith('l_')) { labelBuckets.set(id.slice(2), { ...(v.m || {}) }); for (const [fp, a] of Object.entries(v.m || {})) state.labels.push([fp, { topic: a[0], subtopic: a[1], difficulty: a[2] }]); }
+    else if (id.startsWith('p_')) state.pending.push([id.slice(2), v.patches || []]);
+    else if (id.startsWith('r_')) state.reports.push(v);
+  }
+  state.reports.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  H = History.fromJSON(state);
+}
+async function saveSessions(sids) { if (!col) return; for (const sid of sids) { const r = H.byId.get(sid); if (r) await col.doc('s_' + sid).set(clean(r)); } }
+async function savePending() {
+  if (!col) return;
+  for (const [sid, patches] of H.pending) await col.doc('p_' + sid).set(clean({ patches }));
+}
+async function dropPending(sids) { if (!col) return; for (const sid of sids) await col.doc('p_' + sid).delete().catch(() => {}); }
+async function saveLabels(list) {
+  const touched = new Set();
+  for (const l of list) { const b = l.fp.slice(0, 2); const m = labelBuckets.get(b) || {}; m[l.fp] = [l.topic ?? null, l.subtopic ?? null, l.difficulty ?? null]; labelBuckets.set(b, m); touched.add(b); }
+  if (col) for (const b of touched) await col.doc('l_' + b).set({ m: labelBuckets.get(b) });
+}
+
+// ---------- upload ----------
+async function filesFromDrop(dt) {
+  const out = [];
+  const walk = async (entry) => {
+    if (entry.isFile) { out.push(await new Promise((r, j) => entry.file(r, j))); return; }
+    const rd = entry.createReader();
+    for (;;) { const batch = await new Promise((r, j) => rd.readEntries(r, j)); if (!batch.length) break; for (const e of batch) await walk(e); }
+  };
+  const entries = [...dt.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+  if (entries.length) { for (const e of entries) await walk(e); return out; }
+  return [...dt.files];
+}
+async function ingestFiles(files) {
+  if (busy) return; busy = true;
+  const pngs = files.filter((f) => /\.png$/i.test(f.name));
+  const count = { added: 0, duplicate: 0, patched: 0, rejected: 0, core: 0, review: 0 };
+  const dirty = new Set(); const before = new Set(H.pending.keys());
+  const bar = $('#prog'), msg = $('#progmsg'); bar.hidden = false;
+  for (let i = 0; i < pngs.length; i += 25) {
+    const batch = pngs.slice(i, i + 25);
+    const decoded = await Promise.all(batch.map(async (f) => { try { return await decode(new Uint8Array(await f.arrayBuffer())); } catch { return null; } }));
+    for (const d of decoded) {
+      const r = H.ingest(d); count[r] = (count[r] || 0) + 1;
+      if (d?.level === 'core') count.core++;
+      if (d?.kind === 'review') { count.review++; for (const t of d.review?.targets || []) if (H.byId.has(t)) dirty.add(t); }
+      else if (r === 'added' || r === 'patched') dirty.add(d.meta.sid);
+    }
+    bar.value = Math.min(pngs.length, i + 25) / Math.max(1, pngs.length);
+    msg.textContent = `Reading images… ${Math.min(pngs.length, i + 25)} of ${pngs.length}`;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  msg.textContent = `Saving ${dirty.size} section(s)…`;
+  try {
+    await saveSessions(dirty);
+    const applied = [...before].filter((s) => !H.pending.has(s));
+    await dropPending(applied); await savePending();
+  } catch (e) { msg.textContent = 'Could not save to your history: ' + e.message; }
+  const parts = [`${count.added} new section(s)`];
+  if (count.duplicate) parts.push(`${count.duplicate} already uploaded`);
+  if (count.review) parts.push(`${count.review} review image(s)`);
+  if (count.core) parts.push(`${count.core} read from the backup strip`);
+  if (count.rejected) parts.push(`${count.rejected} not Mock Tracker images`);
+  if (files.length > pngs.length) parts.push(`${files.length - pngs.length} non-PNG file(s) skipped`);
+  msg.textContent = parts.join(' · ') + '.';
+  bar.hidden = true; busy = false;
+  const latest = H.sessions().at(-1); if (latest && dirty.size) selected = latest.meta.sid;
+  render();
+  if (sample && H.unlabeled(1).length) labelAll();
+}
+
+// ---------- Claude: topic labels ----------
+const TAXONOMY = `CAT
+- VARC: Reading Comprehension (subtopics: main idea, inference, detail, tone, application) | Para Jumbles | Para Summary | Odd Sentence Out | Para Completion
+- DILR: Arrangements | Games & Tournaments | Tables & Charts | Venn & Sets | Routes & Networks | Scheduling | Quant-based DI | Puzzles
+- QA: Arithmetic (percentages, profit-loss, interest, ratio, mixtures, time-work, time-speed-distance, averages) | Algebra (linear, quadratic, inequalities, functions, logs, progressions) | Geometry & Mensuration | Number System | Modern Maths (P&C, probability, sets)
+GMAT Focus
+- Quant: Arithmetic | Algebra | Word Problems | Number Properties | Statistics | Rates & Work
+- Verbal: Critical Reasoning (assumption, strengthen, weaken, inference, evaluate, boldface, explain, flaw) | Reading Comprehension (main idea, detail, inference, function, tone)
+- Data Insights: Data Sufficiency | Multi-Source Reasoning | Table Analysis | Graphics Interpretation | Two-Part Analysis`;
+async function labelAll() {
+  if (!sample || busy) return; busy = true; stopLabel = false;
+  const box = $('#labelmsg');
+  let done = 0;
+  try {
+    for (let round = 0; round < 200 && !stopLabel; round++) {
+      const batch = H.unlabeled(40); if (!batch.length) break;
+      box.textContent = `Classifying questions by topic… ${done} done, working on ${batch.length} more.`;
+      const prompt = `You classify CAT and GMAT practice questions into a fixed taxonomy.\n${TAXONOMY}\nFor each item return {"fp", "topic", "subtopic", "difficulty"} where topic is one name from the list for that exam and section (exactly as written), subtopic a short lowercase phrase or null, difficulty "easy"|"medium"|"hard" judged from the question. Section names may be abbreviated (VARC, DILR, QA, Quant, Verbal, Data Insights). Reply with only a JSON array, same order, no prose.\nItems:\n${JSON.stringify(batch.map((b) => ({ fp: b.fp, exam: b.exam, section: b.section, q: b.stem.slice(0, 600) })))}`;
+      let out;
+      try { out = await sample.json(prompt, { modelTier: 'quick' }); }
+      catch (e) { if (e?.code === 'not_granted') { sample = null; break; } if (e?.code === 'rate_limited') { box.textContent = 'Claude is busy; topic labelling paused. It resumes next time you upload or press the button.'; break; } throw e; }
+      const ok = (Array.isArray(out) ? out : []).filter((x) => x && batch.some((b) => b.fp === x.fp));
+      // anything Claude skipped gets "Other" so the queue always moves forward
+      for (const b of batch) if (!ok.some((x) => x.fp === b.fp)) ok.push({ fp: b.fp, topic: 'Other', subtopic: null, difficulty: null });
+      H.setLabels(ok); await saveLabels(ok); done += ok.length;
+    }
+    box.textContent = done ? `Classified ${done} question(s) by topic.` : '';
+  } catch (e) { box.textContent = 'Topic labelling stopped: ' + (e?.message || e); }
+  busy = false; render();
+}
+
+// ---------- Claude: report ----------
+async function writeReport() {
+  if (!sample || !selected || busy) return; busy = true;
+  const out = $('#report'); out.textContent = ''; out.append(el('p', 'muted', 'Claude is reading this mock against your whole history…'));
+  const input = H.reportInput(selected);
+  const prompt = `You are a sharp, kind CAT/GMAT coach. Below is compact JSON about one practice section ("mock") and the student's whole history (topic rows are [exam|section|topic|subtopic, questions, accuracy, avg seconds, answer changes per question]; patterns: second_guess = changed away from the right answer, rush = wrong and under 30% of median time, sink = over 2.5x median time, lucky = right but very fast).\nWrite a report in plain Markdown (## headings, - bullets, **bold**), under 450 words, with these sections: ## Headline (one sentence: the single most important finding), ## This section (score, pacing, which questions cost the most time for nothing), ## Answer changes, ## Weak topics (cite numbers: accuracy, time, n; compare last 30 days vs before when possible), ## Trend, ## Next 7 days (4-6 concrete drills tied to the weaknesses). Use only numbers present in the data; say when a sample is small (n<8). Then, after a line containing only ===, write a 2-sentence summary for your own memory next time.\nDATA:\n${JSON.stringify(input)}`;
+  try {
+    const res = await sample(prompt, { modelTier: 'complex', onText: ({ text }) => renderMarkdown(out, text.split('\n===')[0]) });
+    const [body, summary] = res.text.split(/\n===\s*\n?/);
+    renderMarkdown(out, body);
+    H.addReport(selected, body, summary || body.slice(0, 600));
+    const rep = { ...H.reports.at(-1), text: body };
+    if (col) await col.doc('r_' + Date.now()).set(clean(rep));
+    H.reports[H.reports.length - 1] = rep;
+  } catch (e) {
+    out.textContent = e?.code === 'rate_limited' ? 'Claude is busy right now. Try again in a minute.' : e?.code === 'not_granted' ? 'Reports need permission to ask Claude.' : 'The report could not be written: ' + (e?.message || e);
+  }
+  busy = false; renderReports();
+}
+function renderMarkdown(box, md) {
+  box.textContent = ''; let ul = null;
+  const inline = (parent, line) => { line.split(/(\*\*[^*]+\*\*)/).forEach((part) => { if (/^\*\*[^*]+\*\*$/.test(part)) parent.append(el('strong', null, part.slice(2, -2))); else if (part) parent.append(document.createTextNode(part)); }); };
+  for (const raw of String(md || '').split('\n')) {
+    const line = raw.trimEnd();
+    if (/^#{1,4}\s/.test(line)) { ul = null; box.append(el('h3', null, line.replace(/^#+\s*/, ''))); }
+    else if (/^\s*[-*]\s+/.test(line)) { if (!ul) { ul = el('ul'); box.append(ul); } const li = el('li'); inline(li, line.replace(/^\s*[-*]\s+/, '')); ul.append(li); }
+    else if (line.trim()) { ul = null; const p = el('p'); inline(p, line); box.append(p); }
+  }
+}
+
+// ---------- rendering ----------
+function render() {
+  const all = H.sessions();
+  $('#empty').hidden = all.length > 0; $('#main').hidden = all.length === 0;
+  const nQ = all.reduce((s, r) => s + r.questions.length, 0);
+  $('#kpi-sessions').textContent = all.length.toLocaleString();
+  $('#kpi-questions').textContent = nQ.toLocaleString();
+  const agg = H.aggregates();
+  const tot = Object.values(agg.byExamSection).reduce((a, v) => ({ n: a.n + v.n, acc: a.acc + (v.accuracy ?? 0) * v.n, w: a.w + (v.accuracy == null ? 0 : v.n) }), { n: 0, acc: 0, w: 0 });
+  $('#kpi-acc').textContent = tot.w ? pct(tot.acc / tot.w) : '–';
+  const changes = all.reduce((s, r) => s + r.metrics.reduce((a, m) => a + (m.changes || 0), 0), 0);
+  $('#kpi-changes').textContent = nQ ? (changes / nQ).toFixed(2) : '–';
+  const waiting = H.unlabeled(100000).length;
+  $('#labelbtn').hidden = !sample || waiting === 0;
+  $('#labelbtn').textContent = `Classify ${waiting.toLocaleString()} question(s) by topic`;
+  if (!selected && all.length) selected = all.at(-1).meta.sid;
+  renderSessionPicker(all); renderSheet(); renderTopics(agg); renderPatterns(agg); renderTrend(agg); renderReports();
+  $('#reportbtn').disabled = !sample || !selected;
+  $('#reportnote').textContent = sample ? '' : 'Reports appear once this page may ask Claude (open it on claude.ai).';
+}
+function renderSessionPicker(all) {
+  const s = $('#pick'); s.textContent = '';
+  for (const r of all.slice().reverse()) {
+    const o = el('option', null, `${String(r.meta.startUtc || '').slice(0, 10)} · ${r.meta.exam || ''} ${r.meta.section || ''} · ${r.meta.mock || r.meta.platform || ''}${r.level === 'core' ? ' (backup)' : ''}`);
+    o.value = r.meta.sid; if (r.meta.sid === selected) o.selected = true; s.append(o);
+  }
+}
+function renderSheet() {
+  const r = H.byId.get(selected); const g = $('#sheet'); g.textContent = '';
+  if (!r) return;
+  const right = r.metrics.filter((m) => m.correct === true).length, judged = r.metrics.filter((m) => m.correct != null).length;
+  const att = r.metrics.filter((m) => m.final != null && m.final !== '').length;
+  $('#sheet-title').textContent = `${r.meta.mock || 'Mock'} — ${r.meta.section || 'Section'}`;
+  $('#sheet-sub').textContent = `${r.meta.exam || ''} · ${r.meta.platform || ''} · ${new Date(r.meta.startUtc).toLocaleString()} · ${mmss(r.meta.durationMs)} · attempted ${att}/${r.metrics.length}${judged ? ` · correct ${right}/${judged}` : ' · answer key not uploaded yet'}${r.meta.recovered ? ' · recovered after a crash' : ''}`;
+  const maxT = Math.max(1, ...r.metrics.map((m) => m.timeMs));
+  for (const m of r.metrics) {
+    const q = r.questions.find((x) => x.i === m.i) || {}; const lab = H.labelOf(q);
+    const state = m.final == null || m.final === '' ? 'skip' : m.correct === true ? 'right' : m.correct === false ? 'wrong' : 'pending';
+    const cell = el('button', 'q ' + state); cell.type = 'button';
+    cell.style.setProperty('--t', (m.timeMs / maxT).toFixed(3));
+    cell.append(el('span', 'qn', m.label), el('span', 'bub', ansText(m.final)), el('span', 'qt', mmss(m.timeMs)));
+    if (m.changes) cell.append(el('span', 'chg', '↺' + m.changes));
+    cell.setAttribute('aria-label', `Question ${m.label}: ${state}, ${mmss(m.timeMs)}`);
+    cell.onclick = () => showQuestion(r, m, q, lab);
+    g.append(cell);
+  }
+  $('#qdetail').textContent = 'Pick a question to see its timeline.';
+}
+function showQuestion(r, m, q, lab) {
+  const d = $('#qdetail'); d.textContent = '';
+  d.append(el('h3', null, `Question ${m.label}${lab.topic ? ' · ' + lab.topic : ''}${lab.subtopic ? ' · ' + lab.subtopic : ''}${lab.difficulty ? ' · ' + lab.difficulty : ''}`));
+  const facts = [['Time', mmss(m.timeMs)], ['Reading before first answer', m.readMs == null ? '—' : mmss(m.readMs)], ['Visits', m.visits], ['Answer path', m.trail.length ? m.trail.map(ansText).join(' → ') : '—'], ['Final', ansText(m.final)], ['Correct answer', ansText(m.answer)], ['Hovered options', m.hoverOpts.length ? m.hoverOpts.map(ansText).join(', ') : '—'], ['Away from the window', mmss(m.focusLostMs)], ['Idle', mmss(m.idleMs)]];
+  const dl = el('dl'); for (const [k, v] of facts) dl.append(el('dt', null, k), el('dd', null, v)); d.append(dl);
+  if (m.patterns.length) d.append(el('p', 'tags', m.patterns.map((p) => PATTERN[p] || p).join(' · ')));
+  if (q.stem) d.append(el('p', 'stem', q.stem));
+  if (q.solution) d.append(el('p', 'muted', 'Solution: ' + q.solution));
+}
+function renderTopics(agg) {
+  const tb = $('#topics tbody'); tb.textContent = '';
+  const rows = Object.entries(agg.byTopic).map(([k, v]) => ({ k: k.split('|'), ...v })).filter((r) => r.n >= 1)
+    .sort((a, b) => ((a.accuracy ?? 2) - (b.accuracy ?? 2)) || (b.n - a.n)).slice(0, 40);
+  for (const r of rows) {
+    const tr = el('tr');
+    tr.append(el('td', null, `${r.k[0]} ${r.k[1]}`), el('td', null, r.k.slice(2).join(' · ')), el('td', 'num', r.n), el('td', 'num', pct(r.accuracy)), el('td', 'num', mmss(r.avgTimeS * 1000)), el('td', 'num', r.changesPerQ));
+    const bar = el('td'); const b = el('i', 'bar'); b.style.width = (r.accuracy == null ? 0 : r.accuracy * 100) + '%'; bar.append(b); tr.append(bar);
+    tb.append(tr);
+  }
+  $('#topics-empty').hidden = rows.length > 0;
+}
+function renderPatterns(agg) {
+  const box = $('#patterns'); box.textContent = '';
+  const total = Object.values(agg.byPattern).reduce((a, b) => a + b, 0) || 1;
+  for (const [p, n] of Object.entries(agg.byPattern).sort((a, b) => b[1] - a[1])) {
+    const row = el('div', 'prow'); row.append(el('span', null, PATTERN[p] || p), el('b', 'num', n));
+    const b = el('i', 'bar'); b.style.width = (n / total) * 100 + '%'; row.append(b); box.append(row);
+  }
+}
+function renderTrend(agg) {
+  const s = $('#trend'); const draw = () => {
+    const W = s.clientWidth, Hh = s.clientHeight; if (!W) return;
+    const series = {}; for (const [k, v] of Object.entries(agg.trend)) { const [ex, wk] = k.split('|'); if (v.accuracy == null) continue; (series[ex] ||= []).push([wk, v.accuracy, v.n]); }
+    const weeks = [...new Set(Object.values(series).flat().map((p) => p[0]))].sort();
+    if (weeks.length < 2) { s.innerHTML = `<text x="16" y="40" class="axis">The trend appears after two weeks of mocks with answer keys.</text>`; return; }
+    const x = (w) => 40 + (weeks.indexOf(w) / (weeks.length - 1)) * (W - 60), y = (a) => 16 + (1 - a) * (Hh - 44);
+    let out = [0, 0.25, 0.5, 0.75, 1].map((a) => `<line x1="40" x2="${W - 20}" y1="${y(a)}" y2="${y(a)}" class="grid"/><text x="34" y="${y(a) + 4}" class="axis" text-anchor="end">${a * 100}%</text>`).join('');
+    const colors = { CAT: 'var(--ink)', GMAT: 'var(--omr)', OTHER: 'var(--muted)' };
+    for (const [ex, pts] of Object.entries(series)) {
+      pts.sort((a, b) => a[0].localeCompare(b[0]));
+      out += `<polyline fill="none" stroke="${colors[ex] || 'var(--muted)'}" stroke-width="2.5" points="${pts.map((p) => `${x(p[0])},${y(p[1])}`).join(' ')}"/>`;
+      out += pts.map((p) => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="3.5" fill="${colors[ex] || 'var(--muted)'}"><title>${ex} ${p[0]}: ${Math.round(p[1] * 100)}% of ${p[2]}</title></circle>`).join('');
+      const last = pts.at(-1); out += `<text x="${Math.min(W - 24, x(last[0]) + 6)}" y="${y(last[1]) - 8}" class="axis" text-anchor="end">${ex}</text>`;
+    }
+    const step = Math.ceil(weeks.length / Math.max(2, Math.floor(W / 90)));
+    out += weeks.filter((_, i) => i % step === 0).map((w) => `<text x="${x(w)}" y="${Hh - 8}" class="axis" text-anchor="middle">${w.slice(5)}</text>`).join('');
+    s.innerHTML = out;
+  };
+  s._draw = draw; draw();
+  if (!s._ro) { s._ro = new ResizeObserver(() => s._draw()); s._ro.observe(s); }
+}
+function renderReports() {
+  const list = $('#reports'); list.textContent = '';
+  for (const r of H.reports.slice().reverse().slice(0, 12)) {
+    const sess = H.byId.get(r.sid);
+    const b = el('button', 'replink', `${new Date(r.at).toLocaleDateString()} · ${sess ? `${sess.meta.exam} ${sess.meta.section}` : 'section'}`); b.type = 'button';
+    b.onclick = () => renderMarkdown($('#report'), r.text || r.summary); list.append(b);
+  }
+}
+
+// ---------- wiring ----------
+{
+  const drop = $('#drop');
+  const pickFiles = (inp) => inp.addEventListener('change', () => { ingestFiles([...inp.files]); inp.value = ''; });
+  pickFiles($('#files')); pickFiles($('#folder'));
+  for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', async (e) => { e.preventDefault(); drop.classList.remove('over'); ingestFiles(await filesFromDrop(e.dataTransfer)); });
+  $('#pick').addEventListener('change', (e) => { selected = e.target.value; renderSheet(); $('#report').textContent = ''; });
+  $('#reportbtn').addEventListener('click', writeReport);
+  $('#labelbtn').addEventListener('click', labelAll);
+  render();
+  (async () => {
+    const use = window.claude?.use;
+    if (!use) { $('#storemsg').textContent = 'History is kept only while this tab is open (open the page on claude.ai to keep it).'; return; }
+    const [d, u, s] = await Promise.all([use('db'), use('user'), use('sample')]);
+    sample = s;
+    if (d && u) {
+      try { uid = await u.id(); db = d; col = db.collection('data/users/' + uid); await loadAll(); $('#storemsg').textContent = 'Your history is saved privately to your account.'; }
+      catch (e) { $('#storemsg').textContent = 'History could not be loaded (' + e.message + '); uploads still work for this visit.'; col = null; }
+    } else $('#storemsg').textContent = 'History is kept only while this tab is open.';
+    render();
+  })();
+}

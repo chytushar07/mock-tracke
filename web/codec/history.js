@@ -1,0 +1,176 @@
+// History store + aggregation used by the website. Pure logic, no I/O. See SPEC §5, §6.
+import { computeMetrics } from './metrics.js';
+
+const STEM_MAX = 600;
+const isEmpty = (v) => v === null || v === undefined || v === '';
+const weekKey = (iso) => {
+  const d = new Date(iso); if (isNaN(d)) return 'unknown';
+  const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const day = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - day);
+  const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  return `${t.getUTCFullYear()}-W${String(Math.ceil(((t - y0) / 864e5 + 1) / 7)).padStart(2, '0')}`;
+};
+const bump = (o, k, init) => (o[k] ??= init());
+const stat = () => ({ n: 0, attempted: 0, judged: 0, correct: 0, timeMs: 0, changes: 0, patterns: {} });
+function add(s, r) {
+  s.n++; s.timeMs += r.timeMs || 0; s.changes += r.changes || 0;
+  if (!isEmpty(r.final)) s.attempted++;
+  if (r.correct !== null && r.correct !== undefined) { s.judged++; if (r.correct) s.correct++; }
+  for (const p of r.patterns || []) s.patterns[p] = (s.patterns[p] || 0) + 1;
+}
+const finish = (s) => ({ n: s.n, attempted: s.attempted, accuracy: s.judged ? +(s.correct / s.judged).toFixed(3) : null, avgTimeS: s.n ? Math.round(s.timeMs / s.n / 1000) : 0, changesPerQ: s.n ? +(s.changes / s.n).toFixed(2) : 0, patterns: s.patterns });
+
+export class History {
+  constructor() { this.byId = new Map(); this.labels = new Map(); this.pending = new Map(); this.reports = []; }
+
+  /** Compact a full or core decode into a stored session record. */
+  static compact(decoded) {
+    const metrics = computeMetrics(decoded);
+    const qs = decoded.questions.map((q) => ({
+      i: q.i, label: q.label ?? String(q.i + 1), fp: q.fp ?? null, type: q.type ?? null,
+      stem: typeof q.stem === 'string' ? q.stem.slice(0, STEM_MAX) : null,
+      options: Array.isArray(q.options) ? q.options.map((o) => String(o).slice(0, 120)) : null,
+      final: q.final ?? null, correct: q.correct ?? null, _givenCorrect: q.correct ?? null, answer: q.answer ?? null,
+      solution: typeof q.solution === 'string' ? q.solution.slice(0, 400) : null,
+      topic: q.topic ?? null, subtopic: q.subtopic ?? null, difficulty: q.difficulty ?? null,
+      timeMs: q.timeMs, changes: q.changes, readMs: q.readMs, visits: q.visits,
+    }));
+    const meta = { ...decoded.meta }; delete meta.strings;
+    const rec = { sid: meta.sid, meta, level: decoded.level, questions: qs, metrics, strings: decoded.meta?.strings || [], events: decoded.level === 'full' ? decoded.events : [] };
+    History.merge(rec);
+    return rec;
+  }
+  /** Copy derived metrics onto each stored question so a doc is self-explanatory. */
+  static merge(rec) {
+    for (const m of rec.metrics) {
+      const q = rec.questions.find((x) => x.i === m.i); if (!q) continue;
+      Object.assign(q, { timeMs: m.timeMs, readMs: m.readMs, visits: m.visits, changes: m.changes, trail: m.trail, hoverOpts: m.hoverOpts, focusLostMs: m.focusLostMs, idleMs: m.idleMs, marked: m.marked, patterns: m.patterns, correct: m.correct });
+    }
+  }
+
+  recompute(rec) {
+    // metrics need events; stored records keep their events so a late answer key can re-score them.
+    const questions = rec.questions.map((q) => ({ ...q, correct: q._givenCorrect ?? null }));
+    rec.metrics = computeMetrics({ meta: { ...rec.meta, strings: rec.strings }, questions, events: rec.events });
+    History.merge(rec);
+  }
+
+  applyReview(rec, patches) {
+    for (const p of patches) {
+      const q = rec.questions.find((x) => x.i === p.q); if (!q) continue;
+      Object.assign(q, p.set || {});
+      if (p.set && 'correct' in p.set) q._givenCorrect = p.set.correct;
+      else if (p.set && 'answer' in p.set) q._givenCorrect = null; // re-derive from the new key
+    }
+    this.recompute(rec);
+  }
+
+  ingest(decoded) {
+    if (!decoded || decoded.level === 'none') return 'rejected';
+    if (decoded.kind === 'review') {
+      const r = decoded.review || {}; let any = false;
+      for (const sid of r.targets || []) {
+        const patches = (r.patches || []).filter((p) => !p.sid || p.sid === sid);
+        const rec = this.byId.get(sid);
+        if (rec) { this.applyReview(rec, patches); any = true; } else { if (!this.pending.has(sid)) this.pending.set(sid, []); this.pending.get(sid).push(...patches); any = true; }
+      }
+      return any ? 'patched' : 'rejected';
+    }
+    const sid = decoded.meta?.sid; if (!sid) return 'rejected';
+    const old = this.byId.get(sid);
+    if (old && !(old.level === 'core' && decoded.level === 'full')) return 'duplicate';
+    const rec = History.compact(decoded);
+    this.byId.set(sid, rec);
+    const pend = this.pending.get(sid);
+    if (pend) { this.applyReview(rec, pend); this.pending.delete(sid); }
+    return old ? 'patched' : 'added';
+  }
+
+  sessions() { return [...this.byId.values()].sort((a, b) => String(a.meta.startUtc).localeCompare(String(b.meta.startUtc))); }
+
+  labelOf(q) { const l = q.fp ? this.labels.get(q.fp) : null; return { topic: l?.topic ?? q.topic ?? null, subtopic: l?.subtopic ?? q.subtopic ?? null, difficulty: l?.difficulty ?? q.difficulty ?? null }; }
+
+  unlabeled(limit = 40) {
+    const out = [], seen = new Set();
+    for (const rec of this.sessions()) for (const q of rec.questions) {
+      if (!q.fp || seen.has(q.fp) || this.labels.has(q.fp) || q.topic || !q.stem) continue;
+      seen.add(q.fp); out.push({ fp: q.fp, exam: rec.meta.exam, section: rec.meta.section, stem: q.stem });
+      if (out.length >= limit) return out;
+    }
+    return out;
+  }
+  setLabels(list) { for (const l of list || []) if (l && l.fp) this.labels.set(l.fp, { topic: l.topic ?? null, subtopic: l.subtopic ?? null, difficulty: l.difficulty ?? null }); }
+
+  *rows(filter = () => true) {
+    for (const rec of this.sessions()) {
+      if (!filter(rec)) continue;
+      for (const m of rec.metrics) {
+        const q = rec.questions.find((x) => x.i === m.i) || {};
+        yield { rec, q, m, ...this.labelOf(q) };
+      }
+    }
+  }
+
+  aggregates(filter) {
+    const byTopic = {}, byPattern = {}, byExamSection = {}, trend = {};
+    for (const { rec, m, topic, subtopic } of this.rows(filter)) {
+      const ex = rec.meta.exam || 'OTHER', sec = rec.meta.section || 'na';
+      add(bump(byTopic, `${ex}|${sec}|${topic || 'Unlabeled'}${subtopic ? '|' + subtopic : ''}`, stat), m);
+      add(bump(byExamSection, `${ex}|${sec}`, stat), m);
+      add(bump(trend, `${ex}|${weekKey(rec.meta.startUtc)}`, stat), m);
+      for (const p of m.patterns) byPattern[p] = (byPattern[p] || 0) + 1;
+    }
+    const fin = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, finish(v)]));
+    return { byTopic: fin(byTopic), byPattern, byExamSection: fin(byExamSection), trend: fin(trend) };
+  }
+
+  addReport(sid, text, summary) { this.reports.push({ sid, at: new Date().toISOString(), summary: String(summary || text || '').slice(0, 1500) }); }
+
+  /** Compact, bounded JSON for Claude. */
+  reportInput(sid) {
+    const all = this.sessions();
+    const rec = (sid && this.byId.get(sid)) || all[all.length - 1];
+    if (!rec) return { mock: null, history: { sessions: 0 }, previousReports: [] };
+    const mock = {
+      meta: { sid: rec.meta.sid, exam: rec.meta.exam, platform: rec.meta.platform, mock: rec.meta.mock, section: rec.meta.section, startUtc: rec.meta.startUtc, durationMin: Math.round((rec.meta.durationMs || 0) / 60000), recovered: !!rec.meta.recovered },
+      questions: rec.metrics.map((m) => {
+        const q = rec.questions.find((x) => x.i === m.i) || {}; const l = this.labelOf(q);
+        return { n: m.label, topic: l.topic, sub: l.subtopic, diff: l.difficulty, tS: Math.round(m.timeMs / 1000), readS: m.readMs === null ? null : Math.round(m.readMs / 1000), visits: m.visits, changes: m.changes, trail: m.trail.slice(0, 8), final: m.final, key: m.answer, ok: m.correct, pat: m.patterns, stem: q.stem ? q.stem.slice(0, 160) : null };
+      }),
+    };
+    const cutoff = Date.parse(rec.meta.startUtc) - 30 * 864e5;
+    const recent = this.aggregates((r) => Date.parse(r.meta.startUtc) >= cutoff);
+    const older = this.aggregates((r) => !(Date.parse(r.meta.startUtc) >= cutoff));
+    const top = (o, n) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1].n - a[1].n).slice(0, n));
+    // every topic ever seen, as compact rows: [key, n, accuracy, avgTimeS, changesPerQ]
+    const rowsOf = (o) => Object.entries(o).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => [k, v.n, v.accuracy, v.avgTimeS, v.changesPerQ]);
+    const trendKeys = Object.keys(this.aggregates().trend).sort().slice(-26);
+    const fullTrend = this.aggregates().trend;
+    const input = {
+      mock,
+      history: {
+        sessions: all.length, questions: all.reduce((s, r) => s + r.questions.length, 0),
+        topicColumns: ['exam|section|topic|subtopic', 'n', 'accuracy', 'avgTimeS', 'changesPerQ'],
+        last30Days: { byTopic: rowsOf(recent.byTopic), byPattern: recent.byPattern },
+        before: { byTopic: rowsOf(older.byTopic), byPattern: older.byPattern },
+        byExamSection: this.aggregates().byExamSection,
+        weeklyTrend: Object.fromEntries(trendKeys.map((k) => [k, fullTrend[k]])),
+      },
+      previousReports: this.reports.slice(-5).map((r) => ({ at: r.at, summary: r.summary })),
+    };
+    // hard bound: 100 KB
+    let s = JSON.stringify(input);
+    if (s.length > 100_000) { for (const q of input.mock.questions) q.stem = null; s = JSON.stringify(input); }
+    if (s.length > 100_000) { input.history.before.byTopic = input.history.before.byTopic.slice(0, 200); input.history.last30Days.byTopic = input.history.last30Days.byTopic.slice(0, 200); s = JSON.stringify(input); }
+    if (s.length > 100_000) input.mock.questions = input.mock.questions.slice(0, 150);
+    return input;
+  }
+
+  toJSON() { return { v: 1, sessions: [...this.byId.values()], labels: [...this.labels.entries()], pending: [...this.pending.entries()], reports: this.reports }; }
+  static fromJSON(o) {
+    const h = new History(); if (!o) return h;
+    for (const r of o.sessions || []) h.byId.set(r.meta.sid, r);
+    h.labels = new Map(o.labels || []); h.pending = new Map(o.pending || []); h.reports = o.reports || [];
+    return h;
+  }
+}

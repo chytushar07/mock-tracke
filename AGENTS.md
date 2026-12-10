@@ -30,9 +30,11 @@ Objective: a background tool that records *everything* about each practice mock 
 Builder writes code against `SPEC.md`. A separate tester agent, which only reads `SPEC.md` + `persona/PERSONA.md` (not the implementation), writes adversarial tests in `test/independent/`. Builder fixes until all pass.
 
 ## Status
-(see Log; newest first)
+v0.1 complete: codec, extension, website, 137 automated tests passing. Waiting on real-site testing by the owner.
 
 ## Log
+- 2026-12-10 — Website built (`web/`, published as a private Claude artifact: https://claude.ai/artifact/AjiYFic6mzQ58P74X1FKD8, slug 4ed915e4-0463-48cd-a968-ea62f9ab7bf7, capabilities db+user+sample). Republish with publish_files from `web/` (index.html, app.js, codec/*). Storage: private db collection `data/users/<id>`: `s_<sid>` session docs, `l_<2 hex>` label buckets (fp → [topic, subtopic, difficulty]), `p_<sid>` pending reviews, `r_<ts>` reports. Website test: `node --test test/e2e/web.test.mjs`. README has the owner's install steps.
+  Next: owner installs the extension and runs real mocks; tune `extension/adapters.js` per site from his feedback; verify db + Claude calls live on claude.ai (not testable in this workspace).
 - 2026-12-10 — Codec, metrics, history done. Extension (MV3) done: generic detector + adapter config, journal + crash recovery, sleep handling, exam guard, review capture. Tests: 3 unit + 126 independent (black-box, written from the spec by a separate agent) + 7 end-to-end in real Chrome against `test/fake-site` — all passing. Ambiguities resolved in SPEC §7. Next: website.
 - 2026-12-10 — Repo created. Spec, persona and agent context written. Next: codec, extension, website, independent tests. Push to GitHub blocked until the Claude GitHub App has access to `chytushar07/mock-tracke`.
 
