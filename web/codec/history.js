@@ -2,6 +2,8 @@
 import { computeMetrics } from './metrics.js';
 
 const STEM_MAX = 600;
+const fnv = (str) => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16).padStart(8, '0'); };
+const SHRINK_K = 5; // pseudo-questions pulling a topic's accuracy toward the section average
 const isEmpty = (v) => v === null || v === undefined || v === '';
 const weekKey = (iso) => {
   const d = new Date(iso); if (isNaN(d)) return 'unknown';
@@ -21,7 +23,7 @@ function add(s, r) {
 const finish = (s) => ({ n: s.n, attempted: s.attempted, accuracy: s.judged ? +(s.correct / s.judged).toFixed(3) : null, avgTimeS: s.n ? Math.round(s.timeMs / s.n / 1000) : 0, changesPerQ: s.n ? +(s.changes / s.n).toFixed(2) : 0, patterns: s.patterns });
 
 export class History {
-  constructor() { this.byId = new Map(); this.labels = new Map(); this.pending = new Map(); this.reports = []; }
+  constructor() { this.byId = new Map(); this.labels = new Map(); this.pending = new Map(); this.reports = []; this.verdicts = new Map(); }
 
   /** Compact a full or core decode into a stored session record. */
   static compact(decoded) {
@@ -32,6 +34,9 @@ export class History {
       options: Array.isArray(q.options) ? q.options.map((o) => String(o).slice(0, 120)) : null,
       final: q.final ?? null, correct: q.correct ?? null, _givenCorrect: q.correct ?? null, answer: q.answer ?? null,
       solution: typeof q.solution === 'string' ? q.solution.slice(0, 400) : null,
+      // questions of one RC passage / DILR set share a setKey so they get labelled together
+      setKey: typeof q.passage === 'string' && q.passage.length > 200 ? fnv(q.passage.slice(0, 400)) : null,
+      passage: typeof q.passage === 'string' ? q.passage.slice(0, 300) : null,
       topic: q.topic ?? null, subtopic: q.subtopic ?? null, difficulty: q.difficulty ?? null,
       timeMs: q.timeMs, changes: q.changes, readMs: q.readMs, visits: q.visits,
     }));
@@ -94,26 +99,65 @@ export class History {
     const out = [], seen = new Set();
     for (const rec of this.sessions()) for (const q of rec.questions) {
       if (!q.fp || seen.has(q.fp) || this.labels.has(q.fp) || q.topic || !q.stem) continue;
-      seen.add(q.fp); out.push({ fp: q.fp, exam: rec.meta.exam, section: rec.meta.section, stem: q.stem });
+      seen.add(q.fp);
+      out.push({ fp: q.fp, exam: rec.meta.exam, section: rec.meta.section, stem: q.stem, set: q.setKey || null, passage: q.passage || null, options: (q.options || []).slice(0, 6).map((o) => String(o).slice(0, 80)), solution: q.solution ? q.solution.slice(0, 300) : null });
       if (out.length >= limit) return out;
     }
     return out;
   }
-  setLabels(list) { for (const l of list || []) if (l && l.fp) this.labels.set(l.fp, { topic: l.topic ?? null, subtopic: l.subtopic ?? null, difficulty: l.difficulty ?? null }); }
+  /** Labels from Claude with low confidence, for a second look with a stronger model. */
+  lowConfidence(limit = 20, below = 0.6) {
+    const out = [];
+    for (const [fp, l] of this.labels) {
+      if (l.source !== 'claude' || l.confidence == null || l.confidence >= below) continue;
+      const hit = this.findQuestion(fp); if (!hit) continue;
+      out.push({ fp, exam: hit.rec.meta.exam, section: hit.rec.meta.section, stem: hit.q.stem, set: hit.q.setKey || null, passage: hit.q.passage || null, options: (hit.q.options || []).slice(0, 6), solution: hit.q.solution || null, current: l.topic });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+  findQuestion(fp) { for (const rec of this.byId.values()) { const q = rec.questions.find((x) => x.fp === fp); if (q) return { rec, q }; } return null; }
+  /** source: 'claude' | 'claude-strong' | 'user'. A label set by the owner is never overwritten by Claude. */
+  setLabels(list) {
+    for (const l of list || []) {
+      if (!l || !l.fp) continue;
+      const old = this.labels.get(l.fp);
+      const source = l.source || 'claude';
+      if (old?.source === 'user' && source !== 'user') continue;
+      this.labels.set(l.fp, { topic: l.topic ?? null, subtopic: l.subtopic ?? null, difficulty: l.difficulty ?? null, confidence: Number.isFinite(l.confidence) ? l.confidence : null, source });
+    }
+  }
+  /** Wrong answers whose official key has not been checked by Claude yet. */
+  toVerify(limit = 10) {
+    const out = [], seen = new Set();
+    for (const rec of this.sessions()) for (const m of rec.metrics) {
+      const q = rec.questions.find((x) => x.i === m.i);
+      if (!q?.fp || seen.has(q.fp) || this.verdicts.has(q.fp) || m.correct !== false || q.answer == null || !q.stem) continue;
+      seen.add(q.fp);
+      out.push({ fp: q.fp, exam: rec.meta.exam, section: rec.meta.section, stem: q.stem, passage: q.passage || null, options: q.options || [], key: q.answer, yours: m.final, solution: q.solution || null });
+      if (out.length >= limit) return out;
+    }
+    return out;
+  }
+  /** verdict: 'agree' | 'disagree' | 'unsure'. A confident 'disagree' marks the key as disputed. */
+  setVerdicts(list) { for (const v of list || []) if (v && v.fp) this.verdicts.set(v.fp, { verdict: v.verdict, confidence: v.confidence ?? null, claudeAnswer: v.claudeAnswer ?? null, note: v.note ? String(v.note).slice(0, 300) : null }); }
+  isDisputed(q) { const v = q?.fp ? this.verdicts.get(q.fp) : null; return !!v && v.verdict === 'disagree' && (v.confidence ?? 1) >= 0.8; }
 
   *rows(filter = () => true) {
     for (const rec of this.sessions()) {
       if (!filter(rec)) continue;
       for (const m of rec.metrics) {
         const q = rec.questions.find((x) => x.i === m.i) || {};
-        yield { rec, q, m, ...this.labelOf(q) };
+        const disputed = this.isDisputed(q);
+        yield { rec, q, m: disputed ? { ...m, correct: null, patterns: m.patterns.filter((p) => p !== 'second_guess' && p !== 'rush') } : m, disputed, ...this.labelOf(q) };
       }
     }
   }
 
   aggregates(filter) {
-    const byTopic = {}, byPattern = {}, byExamSection = {}, trend = {};
-    for (const { rec, m, topic, subtopic } of this.rows(filter)) {
+    const byTopic = {}, byPattern = {}, byExamSection = {}, trend = {}; let disputed = 0;
+    for (const { rec, m, topic, subtopic, disputed: d } of this.rows(filter)) {
+      if (d) disputed++;
       const ex = rec.meta.exam || 'OTHER', sec = rec.meta.section || 'na';
       add(bump(byTopic, `${ex}|${sec}|${topic || 'Unlabeled'}${subtopic ? '|' + subtopic : ''}`, stat), m);
       add(bump(byExamSection, `${ex}|${sec}`, stat), m);
@@ -121,7 +165,16 @@ export class History {
       for (const p of m.patterns) byPattern[p] = (byPattern[p] || 0) + 1;
     }
     const fin = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, finish(v)]));
-    return { byTopic: fin(byTopic), byPattern, byExamSection: fin(byExamSection), trend: fin(trend) };
+    const sections = fin(byExamSection);
+    const topics = fin(byTopic);
+    // shrink small samples toward the section average, then rank by estimated marks lost
+    for (const [k, v] of Object.entries(topics)) {
+      const raw = byTopic[k]; const [ex, sec] = k.split('|'); const prior = sections[`${ex}|${sec}`]?.accuracy ?? 0.5;
+      v.smoothed = raw.judged ? +((raw.correct + SHRINK_K * prior) / (raw.judged + SHRINK_K)).toFixed(3) : null;
+      v.priority = v.smoothed == null ? 0 : +((1 - v.smoothed) * raw.judged).toFixed(2);
+      v.lowData = raw.judged < 8;
+    }
+    return { byTopic: topics, byPattern, byExamSection: sections, trend: fin(trend), disputed };
   }
 
   addReport(sid, text, summary) { this.reports.push({ sid, at: new Date().toISOString(), summary: String(summary || text || '').slice(0, 1500) }); }
@@ -143,14 +196,15 @@ export class History {
     const older = this.aggregates((r) => !(Date.parse(r.meta.startUtc) >= cutoff));
     const top = (o, n) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1].n - a[1].n).slice(0, n));
     // every topic ever seen, as compact rows: [key, n, accuracy, avgTimeS, changesPerQ]
-    const rowsOf = (o) => Object.entries(o).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => [k, v.n, v.accuracy, v.avgTimeS, v.changesPerQ]);
+    const rowsOf = (o) => Object.entries(o).sort((a, b) => (b[1].priority - a[1].priority) || (b[1].n - a[1].n)).map(([k, v]) => [k, v.n, v.accuracy, v.smoothed, v.avgTimeS, v.changesPerQ]);
     const trendKeys = Object.keys(this.aggregates().trend).sort().slice(-26);
     const fullTrend = this.aggregates().trend;
     const input = {
       mock,
       history: {
         sessions: all.length, questions: all.reduce((s, r) => s + r.questions.length, 0),
-        topicColumns: ['exam|section|topic|subtopic', 'n', 'accuracy', 'avgTimeS', 'changesPerQ'],
+        topicColumns: ['exam|section|topic|subtopic', 'n', 'accuracy', 'accuracyAdjustedForSmallSamples', 'avgTimeS', 'changesPerQ'],
+        disputedAnswerKeys: this.aggregates().disputed,
         last30Days: { byTopic: rowsOf(recent.byTopic), byPattern: recent.byPattern },
         before: { byTopic: rowsOf(older.byTopic), byPattern: older.byPattern },
         byExamSection: this.aggregates().byExamSection,
@@ -166,11 +220,11 @@ export class History {
     return input;
   }
 
-  toJSON() { return { v: 1, sessions: [...this.byId.values()], labels: [...this.labels.entries()], pending: [...this.pending.entries()], reports: this.reports }; }
+  toJSON() { return { v: 1, sessions: [...this.byId.values()], labels: [...this.labels.entries()], pending: [...this.pending.entries()], reports: this.reports, verdicts: [...this.verdicts.entries()] }; }
   static fromJSON(o) {
     const h = new History(); if (!o) return h;
     for (const r of o.sessions || []) h.byId.set(r.meta.sid, r);
-    h.labels = new Map(o.labels || []); h.pending = new Map(o.pending || []); h.reports = o.reports || [];
+    h.labels = new Map(o.labels || []); h.pending = new Map(o.pending || []); h.reports = o.reports || []; h.verdicts = new Map(o.verdicts || []);
     return h;
   }
 }

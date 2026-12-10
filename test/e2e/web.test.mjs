@@ -7,7 +7,7 @@ import { encodeSession } from '../../codec/mtpng.js';
 import { makeSection } from '../independent/fixtures.mjs';
 
 const ROOT = new URL('../../web/', import.meta.url).pathname;
-test('website: upload, dedupe, render sheet, topics, trend; no console errors', async () => {
+test('website: upload, dedupe, render sheet, topics, trend; no console errors', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-web-'));
   const secs = [['CAT', 'VARC'], ['CAT', 'DILR'], ['CAT', 'QA'], ['GMAT', 'Quant'], ['GMAT', 'Verbal'], ['GMAT', 'Data Insights']];
   for (let k = 0; k < 60; k++) {
@@ -18,9 +18,11 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   }
   fs.copyFileSync(path.join(dir, 's0.png'), path.join(dir, 'renamed-copy.png'));
   fs.writeFileSync(path.join(dir, 'junk.png'), 'not a png');
+  fs.writeFileSync(path.join(dir, 'diag.json'), JSON.stringify({ kind: 'mocktracker-diagnostic', v: 1, at: '2026-12-10T10:00:00Z', host: 'example-mocks.com', reason: 'half-detected: label=true options=0 tita=false', skeleton: { t: 'body' } }));
   const srv = http.createServer((req, res) => { const p = path.join(ROOT, new URL(req.url, 'http://x').pathname.replace(/^\/$/, '/index.html')); if (!p.startsWith(ROOT) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'content-type': p.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' }); fs.createReadStream(p).pipe(res); });
   await new Promise((r) => srv.listen(8766, '127.0.0.1', r));
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true });
+  t.after(() => { browser.close().catch(() => {}); srv.close(); });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const errors = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto('http://127.0.0.1:8766/');
@@ -43,8 +45,10 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   const calls = [];
   await page.route('https://api.anthropic.com/v1/messages', async (route) => {
     const body = JSON.parse(route.request().postData()); calls.push(body);
-    const isLabel = body.messages[0].content.startsWith('You classify');
-    const text = isLabel ? '[]' : '## Headline\nYou lose most marks on **Data Sufficiency**.\n- Drill 1\n===\nSummary for memory.';
+ const c = body.messages[0].content;
+    const isLabel = c.startsWith('You classify'), isKey = c.startsWith('You are checking');
+    const fps = [...c.matchAll(/"fp":"([0-9a-f]{16})"/g)].map((m) => m[1]);
+    const text = isLabel ? '[]' : isKey ? JSON.stringify(fps.map((fp, k) => ({ fp, claudeAnswer: 0, verdict: k === 0 ? 'disagree' : 'agree', confidence: 0.95, note: 'test' }))) : '## Headline\nYou lose most marks on **Data Sufficiency**.\n- Drill 1\n===\nSummary for memory.';
     await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ content: [{ type: 'text', text }] }) });
   });
   await page.click('#aibox summary'); await page.fill('#keyin', 'sk-ant-test'); await page.click('#keysave');
@@ -53,7 +57,19 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   await page.waitForFunction(() => /Headline/.test(document.querySelector('#report').textContent), null, { timeout: 10000 });
   assert.equal(calls[0].model, 'claude-sonnet-5-5');
   assert.ok(JSON.stringify(calls[0]).length < 150000, 'report prompt stays small');
-  assert.equal(await page.locator('#reports .replink').count(), 1);
+  await page.waitForFunction(() => document.querySelectorAll('#reports .replink').length === 1, null, { timeout: 5000 });
+  // health: the dropped diagnostic is listed with a report button
+  assert.match(await page.textContent('#health'), /example-mocks\.com/);
+  assert.equal(await page.locator('#health button', { hasText: 'Report on GitHub' }).count(), 1);
+  // answer-key check: one disputed key leaves accuracy and is shown
+  await page.click('#verifybtn');
+  await page.waitForFunction(() => /disputed/.test(document.querySelector('#labelmsg').textContent), null, { timeout: 15000 });
+  assert.match(await page.textContent('#health'), /disputed by Claude/);
+  // owner corrects a topic; it sticks
+  await page.locator('#sheet .q').first().click();
+  await page.selectOption('#qdetail select', { index: 2 });
+  await page.click('#qdetail button');
+  await page.waitForFunction(() => /set by you/.test(document.querySelector('#qdetail').textContent), null, { timeout: 5000 });
   await browser.close(); srv.close();
   assert.equal(overflow, false, 'no horizontal scroll on a phone');
   assert.deepEqual(errors.filter((e) => !/favicon|status of 404/.test(e)), []); // favicon.ico 404 from the test server only

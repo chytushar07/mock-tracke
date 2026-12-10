@@ -13,7 +13,9 @@ const PATTERN = { second_guess: 'Changed away from the right answer', rush: 'Rus
 let H = new History();
 let db = null, uid = null, sample = null, col = null;
 let selected = null, busy = false, stopLabel = false;
-const labelBuckets = new Map(); // bucket -> {fp: [topic, sub, diff]}
+const labelBuckets = new Map(); // bucket -> {fp: [topic, sub, diff, confidence, source]}
+const verdictBuckets = new Map(); // bucket -> {fp: {verdict, confidence, claudeAnswer, note}}
+let diagnostics = []; // page outlines dropped in with the folder
 
 // ---------- Claude access: inside claude.ai (sample) or anywhere else with your own API key ----------
 const LS = { key: 'mt-anthropic-key', model: 'mt-model' };
@@ -41,18 +43,24 @@ async function askClaude(prompt, { json = false, tier = 'default', onText } = {}
 function idb() { return new Promise((res, rej) => { const r = indexedDB.open('mocktracker', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
 async function idbGet(k) { try { const d = await idb(); return await new Promise((res) => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); } catch { return undefined; } }
 async function idbSet(k, v) { try { const d = await idb(); await new Promise((res) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch { /* private mode */ } }
-const saveLocal = () => idbSet('state', clean({ labels: [...H.labels.entries()], reports: H.reports }));
+const saveLocal = () => idbSet('state', clean({ labels: [...H.labels.entries()], reports: H.reports, verdicts: [...H.verdicts.entries()] }));
+async function saveVerdicts(list) {
+  const touched = new Set();
+  for (const v of list) { const b = v.fp.slice(0, 2); const m = verdictBuckets.get(b) || {}; m[v.fp] = H.verdicts.get(v.fp); verdictBuckets.set(b, m); touched.add(b); }
+  if (col) for (const b of touched) await col.doc('v_' + b).set(clean({ m: verdictBuckets.get(b) })); else await saveLocal();
+}
 
 // ---------- storage (claude db, private per person) ----------
 const clean = (o) => JSON.parse(JSON.stringify(o));
 async function withTimeout(p, ms = 10000) { let t; try { return await Promise.race([p, new Promise((_, r) => { t = setTimeout(() => r(new Error('timeout')), ms); })]); } finally { clearTimeout(t); } }
 async function loadAll() {
   const snap = await withTimeout(col.get(), 20000);
-  const state = { sessions: [], labels: [], pending: [], reports: [] };
+  const state = { sessions: [], labels: [], pending: [], reports: [], verdicts: [] };
   for (const d of snap.docs) {
     const id = d.id || d.ref?.id || ''; const v = d.data();
     if (id.startsWith('s_')) state.sessions.push(v);
-    else if (id.startsWith('l_')) { labelBuckets.set(id.slice(2), { ...(v.m || {}) }); for (const [fp, a] of Object.entries(v.m || {})) state.labels.push([fp, { topic: a[0], subtopic: a[1], difficulty: a[2] }]); }
+    else if (id.startsWith('l_')) { labelBuckets.set(id.slice(2), { ...(v.m || {}) }); for (const [fp, a] of Object.entries(v.m || {})) state.labels.push([fp, { topic: a[0], subtopic: a[1], difficulty: a[2], confidence: a[3] ?? null, source: a[4] || 'claude' }]); }
+    else if (id.startsWith('v_')) { verdictBuckets.set(id.slice(2), { ...(v.m || {}) }); for (const [fp, x] of Object.entries(v.m || {})) state.verdicts.push([fp, x]); }
     else if (id.startsWith('p_')) state.pending.push([id.slice(2), v.patches || []]);
     else if (id.startsWith('r_')) state.reports.push(v);
   }
@@ -67,7 +75,7 @@ async function savePending() {
 async function dropPending(sids) { if (!col) return; for (const sid of sids) await col.doc('p_' + sid).delete().catch(() => {}); }
 async function saveLabels(list) {
   const touched = new Set();
-  for (const l of list) { const b = l.fp.slice(0, 2); const m = labelBuckets.get(b) || {}; m[l.fp] = [l.topic ?? null, l.subtopic ?? null, l.difficulty ?? null]; labelBuckets.set(b, m); touched.add(b); }
+  for (const l of list) { const cur = H.labels.get(l.fp); if (!cur) continue; const b = l.fp.slice(0, 2); const m = labelBuckets.get(b) || {}; m[l.fp] = [cur.topic, cur.subtopic, cur.difficulty, cur.confidence, cur.source]; labelBuckets.set(b, m); touched.add(b); }
   if (col) for (const b of touched) await col.doc('l_' + b).set({ m: labelBuckets.get(b) });
   else await saveLocal();
 }
@@ -87,6 +95,9 @@ async function filesFromDrop(dt) {
 async function ingestFiles(files) {
   if (busy) return; busy = true;
   const pngs = files.filter((f) => /\.png$/i.test(f.name));
+  for (const f of files.filter((x) => /\.json$/i.test(x.name))) {
+    try { const j = JSON.parse(await f.text()); if (j?.kind === 'mocktracker-diagnostic' && !diagnostics.some((d) => d.at === j.at && d.host === j.host)) diagnostics.push(j); } catch { /* not ours */ }
+  }
   const count = { added: 0, duplicate: 0, patched: 0, rejected: 0, core: 0, review: 0 };
   const dirty = new Set(); const before = new Set(H.pending.keys());
   const bar = $('#prog'), msg = $('#progmsg'); bar.hidden = false;
@@ -114,7 +125,9 @@ async function ingestFiles(files) {
   if (count.review) parts.push(`${count.review} review image(s)`);
   if (count.core) parts.push(`${count.core} read from the backup strip`);
   if (count.rejected) parts.push(`${count.rejected} not Mock Tracker images`);
-  if (files.length > pngs.length) parts.push(`${files.length - pngs.length} non-PNG file(s) skipped`);
+  const others = files.length - pngs.length - files.filter((x) => /\.json$/i.test(x.name)).length;
+  if (others > 0) parts.push(`${others} other file(s) skipped`);
+  if (diagnostics.length) parts.push(`${diagnostics.length} problem report(s) found (see Health)`);
   msg.textContent = parts.join(' · ') + '.';
   bar.hidden = true; busy = false;
   const latest = H.sessions().at(-1); if (latest && dirty.size) selected = latest.meta.sid;
@@ -123,6 +136,15 @@ async function ingestFiles(files) {
 }
 
 // ---------- Claude: topic labels ----------
+const TAX = {
+  'CAT|VARC': ['Reading Comprehension', 'Para Jumbles', 'Para Summary', 'Odd Sentence Out', 'Para Completion'],
+  'CAT|DILR': ['Arrangements', 'Games & Tournaments', 'Tables & Charts', 'Venn & Sets', 'Routes & Networks', 'Scheduling', 'Quant-based DI', 'Puzzles'],
+  'CAT|QA': ['Arithmetic', 'Algebra', 'Geometry & Mensuration', 'Number System', 'Modern Maths'],
+  'GMAT|Quant': ['Arithmetic', 'Algebra', 'Word Problems', 'Number Properties', 'Statistics', 'Rates & Work'],
+  'GMAT|Verbal': ['Critical Reasoning', 'Reading Comprehension'],
+  'GMAT|Data Insights': ['Data Sufficiency', 'Multi-Source Reasoning', 'Table Analysis', 'Graphics Interpretation', 'Two-Part Analysis'],
+};
+const topicsFor = (exam, section) => { const k = Object.keys(TAX).find((x) => x.toLowerCase() === `${exam}|${section}`.toLowerCase()) || Object.keys(TAX).find((x) => x.startsWith(exam + '|') && new RegExp(section.split(/\s+/)[0], 'i').test(x)); return k ? TAX[k] : [...new Set(Object.values(TAX).flat())]; };
 const TAXONOMY = `CAT
 - VARC: Reading Comprehension (subtopics: main idea, inference, detail, tone, application) | Para Jumbles | Para Summary | Odd Sentence Out | Para Completion
 - DILR: Arrangements | Games & Tournaments | Tables & Charts | Venn & Sets | Routes & Networks | Scheduling | Quant-based DI | Puzzles
@@ -131,6 +153,34 @@ GMAT Focus
 - Quant: Arithmetic | Algebra | Word Problems | Number Properties | Statistics | Rates & Work
 - Verbal: Critical Reasoning (assumption, strengthen, weaken, inference, evaluate, boldface, explain, flaw) | Reading Comprehension (main idea, detail, inference, function, tone)
 - Data Insights: Data Sufficiency | Multi-Source Reasoning | Table Analysis | Graphics Interpretation | Two-Part Analysis`;
+function labelPrompt(batch, strong = false) {
+  return `You classify CAT and GMAT practice questions into a fixed taxonomy.\n${TAXONOMY}\n` +
+    `For each item return {"fp", "topic", "subtopic", "difficulty", "confidence"}: topic is one name from the list for that exam and section, exactly as written; subtopic a short lowercase phrase or null; difficulty "easy"|"medium"|"hard"; confidence 0..1 that the topic is right. ` +
+    `Items with the same "set" belong to one reading passage or one DILR set: give them the same topic. Use the options and solution as evidence, not only the question text. ` +
+    (strong ? 'These were labelled with low confidence before ("current"); think carefully and correct them if needed. ' : '') +
+    `Section names may be abbreviated (VARC, DILR, QA, Quant, Verbal, Data Insights). Reply with only a JSON array, same order, no prose.\nItems:\n` +
+    JSON.stringify(batch.map((b) => ({ fp: b.fp, exam: b.exam, section: b.section, set: b.set, passage: b.passage, q: (b.stem || '').slice(0, 600), options: b.options, solution: b.solution, current: b.current })));
+}
+async function verifyKeys() {
+  if (!aiReady() || busy) return; busy = true;
+  const box = $('#labelmsg'); let n = 0, disputed = 0;
+  try {
+    for (let round = 0; round < 30; round++) {
+      const batch = H.toVerify(8); if (!batch.length) break;
+      box.textContent = `Checking answer keys of questions marked wrong… ${n} checked.`;
+      const prompt = `You are checking the official answer keys of CAT/GMAT practice questions that a student got "wrong". For each item, solve it yourself from the question, passage and options, then compare with "key" (the official answer; for multiple choice an option index, 0 = first option). ` +
+        `Return a JSON array of {"fp", "claudeAnswer", "verdict", "confidence", "note"}: verdict "agree" if the key is right, "disagree" if you are confident the key is wrong, "unsure" if the question is incomplete (e.g. a missing figure) or you cannot tell. confidence 0..1. note: one short sentence. Only JSON.\nItems:\n` +
+        JSON.stringify(batch.map((b) => ({ fp: b.fp, exam: b.exam, section: b.section, passage: b.passage, q: b.stem.slice(0, 1200), options: b.options, key: b.key, solution: b.solution })));
+      let out;
+      try { out = await askClaude(prompt, { json: true, tier: 'complex' }); } catch (e) { if (e?.code === 'rate_limited') break; throw e; }
+      const vs = (Array.isArray(out) ? out : []).filter((x) => x && batch.some((b) => b.fp === x.fp));
+      for (const b of batch) if (!vs.some((x) => x.fp === b.fp)) vs.push({ fp: b.fp, verdict: 'unsure', confidence: 0 });
+      H.setVerdicts(vs); await saveVerdicts(vs); n += vs.length; disputed += vs.filter((v) => v.verdict === 'disagree' && (v.confidence ?? 1) >= 0.8).length;
+    }
+    box.textContent = n ? `Checked ${n} answer key(s); ${disputed} look wrong and are marked "disputed" (left out of your accuracy).` : 'No wrong answers with full question text to check.';
+  } catch (e) { box.textContent = 'Answer-key check stopped: ' + (e?.message || e); }
+  busy = false; render();
+}
 async function labelAll() {
   if (!aiReady() || busy) return; busy = true; stopLabel = false;
   const box = $('#labelmsg');
@@ -139,14 +189,24 @@ async function labelAll() {
     for (let round = 0; round < 200 && !stopLabel; round++) {
       const batch = H.unlabeled(40); if (!batch.length) break;
       box.textContent = `Classifying questions by topic… ${done} done, working on ${batch.length} more.`;
-      const prompt = `You classify CAT and GMAT practice questions into a fixed taxonomy.\n${TAXONOMY}\nFor each item return {"fp", "topic", "subtopic", "difficulty"} where topic is one name from the list for that exam and section (exactly as written), subtopic a short lowercase phrase or null, difficulty "easy"|"medium"|"hard" judged from the question. Section names may be abbreviated (VARC, DILR, QA, Quant, Verbal, Data Insights). Reply with only a JSON array, same order, no prose.\nItems:\n${JSON.stringify(batch.map((b) => ({ fp: b.fp, exam: b.exam, section: b.section, q: b.stem.slice(0, 600) })))}`;
+      const prompt = labelPrompt(batch);
       let out;
       try { out = await askClaude(prompt, { json: true, tier: 'quick' }); }
       catch (e) { if (e?.code === 'not_granted') { sample = null; break; } if (e?.code === 'rate_limited') { box.textContent = 'Claude is busy; topic labelling paused. It resumes next time you upload or press the button.'; break; } throw e; }
       const ok = (Array.isArray(out) ? out : []).filter((x) => x && batch.some((b) => b.fp === x.fp));
       // anything Claude skipped gets "Other" so the queue always moves forward
       for (const b of batch) if (!ok.some((x) => x.fp === b.fp)) ok.push({ fp: b.fp, topic: 'Other', subtopic: null, difficulty: null });
-      H.setLabels(ok); await saveLabels(ok); done += ok.length;
+      H.setLabels(ok.map((x) => ({ ...x, source: 'claude' }))); await saveLabels(ok); done += ok.length;
+    }
+    // second look, with a stronger model and the full context, at labels Claude was unsure about
+    for (let round = 0; round < 10 && !stopLabel; round++) {
+      const unsure = H.lowConfidence(15); if (!unsure.length) break;
+      box.textContent = `Double-checking ${unsure.length} uncertain topic label(s)…`;
+      let out;
+      try { out = await askClaude(labelPrompt(unsure, true), { json: true, tier: 'complex' }); } catch (e) { if (e?.code === 'rate_limited') break; throw e; }
+      const ok = (Array.isArray(out) ? out : []).filter((x) => x && unsure.some((b) => b.fp === x.fp));
+      for (const b of unsure) if (!ok.some((x) => x.fp === b.fp)) ok.push({ fp: b.fp, topic: b.current, confidence: 0.6 });
+      H.setLabels(ok.map((x) => ({ ...x, source: 'claude-strong', confidence: Math.max(0.6, Number(x.confidence) || 0.6) }))); await saveLabels(ok);
     }
     box.textContent = done ? `Classified ${done} question(s) by topic.` : '';
   } catch (e) { box.textContent = 'Topic labelling stopped: ' + (e?.message || e); }
@@ -202,7 +262,8 @@ function render() {
   $('#labelbtn').hidden = !aiReady() || waiting === 0;
   $('#labelbtn').textContent = `Classify ${waiting.toLocaleString()} question(s) by topic`;
   if (!selected && all.length) selected = all.at(-1).meta.sid;
-  renderSessionPicker(all); renderSheet(); renderTopics(agg); renderPatterns(agg); renderTrend(agg); renderReports();
+  renderSessionPicker(all); renderSheet(); renderTopics(agg); renderPatterns(agg); renderTrend(agg); renderReports(); renderHealth(all, agg);
+  $('#verifybtn').hidden = !aiReady() || H.toVerify(1).length === 0;
   $('#reportbtn').disabled = !aiReady() || !selected;
   $('#copybtn').disabled = !selected;
   $('#reportnote').textContent = aiReady() ? '' : 'To write the report here, add your Anthropic API key under "Claude access" below. Or press "Copy prompt" and paste it into a chat on claude.ai.';
@@ -242,17 +303,29 @@ function showQuestion(r, m, q, lab) {
   const facts = [['Time', mmss(m.timeMs)], ['Reading before first answer', m.readMs == null ? '—' : mmss(m.readMs)], ['Visits', m.visits], ['Answer path', m.trail.length ? m.trail.map(ansText).join(' → ') : '—'], ['Final', ansText(m.final)], ['Correct answer', ansText(m.answer)], ['Hovered options', m.hoverOpts.length ? m.hoverOpts.map(ansText).join(', ') : '—'], ['Away from the window', mmss(m.focusLostMs)], ['Idle', mmss(m.idleMs)]];
   const dl = el('dl'); for (const [k, v] of facts) dl.append(el('dt', null, k), el('dd', null, v)); d.append(dl);
   if (m.patterns.length) d.append(el('p', 'tags', m.patterns.map((p) => PATTERN[p] || p).join(' · ')));
+  const v = q.fp ? H.verdicts.get(q.fp) : null;
+  if (v) d.append(el('p', v.verdict === 'disagree' && (v.confidence ?? 1) >= 0.8 ? 'tags' : 'muted', v.verdict === 'disagree' ? `Answer key disputed by Claude (thinks ${ansText(v.claudeAnswer)}): ${v.note || ''}` : v.verdict === 'agree' ? `Claude agrees with the answer key. ${v.note || ''}` : `Claude could not check this key. ${v.note || ''}`));
+  if (q.fp) {
+    const row = el('div', 'edit'); const sel = el('select'); sel.setAttribute('aria-label', 'Correct topic');
+    for (const t of ['', ...topicsFor(r.meta.exam || '', r.meta.section || '')]) { const o = el('option', null, t || 'Choose the right topic…'); o.value = t; if (t && t === lab.topic) o.selected = true; sel.append(o); }
+    const btn = el('button', null, 'Save topic'); btn.type = 'button';
+    btn.onclick = async () => { if (!sel.value) return; const l = { fp: q.fp, topic: sel.value, subtopic: null, difficulty: lab.difficulty, source: 'user', confidence: 1 }; H.setLabels([l]); await saveLabels([l]); render(); showQuestion(r, m, q, H.labelOf(q)); };
+    const src = H.labels.get(q.fp)?.source; row.append(sel, btn, el('span', 'muted', src === 'user' ? 'set by you' : src ? `by Claude${H.labels.get(q.fp).confidence != null ? `, ${Math.round(H.labels.get(q.fp).confidence * 100)}% sure` : ''}` : ''));
+    d.append(row);
+  }
   if (q.stem) d.append(el('p', 'stem', q.stem));
   if (q.solution) d.append(el('p', 'muted', 'Solution: ' + q.solution));
 }
 function renderTopics(agg) {
   const tb = $('#topics tbody'); tb.textContent = '';
   const rows = Object.entries(agg.byTopic).map(([k, v]) => ({ k: k.split('|'), ...v })).filter((r) => r.n >= 1)
-    .sort((a, b) => ((a.accuracy ?? 2) - (b.accuracy ?? 2)) || (b.n - a.n)).slice(0, 40);
+    .sort((a, b) => (b.priority - a.priority) || (b.n - a.n)).slice(0, 40);
+  const maxP = Math.max(1, ...rows.map((r) => r.priority));
   for (const r of rows) {
     const tr = el('tr');
-    tr.append(el('td', null, `${r.k[0]} ${r.k[1]}`), el('td', null, r.k.slice(2).join(' · ')), el('td', 'num', r.n), el('td', 'num', pct(r.accuracy)), el('td', 'num', mmss(r.avgTimeS * 1000)), el('td', 'num', r.changesPerQ));
-    const bar = el('td'); const b = el('i', 'bar'); b.style.width = (r.accuracy == null ? 0 : r.accuracy * 100) + '%'; bar.append(b); tr.append(bar);
+    const name = el('td', null, r.k.slice(2).join(' · ')); if (r.lowData) name.append(el('span', 'low', ' few questions'));
+    tr.append(el('td', null, `${r.k[0]} ${r.k[1]}`), name, el('td', 'num', r.n), el('td', 'num', pct(r.accuracy)), el('td', 'num', pct(r.smoothed)), el('td', 'num', mmss(r.avgTimeS * 1000)));
+    const bar = el('td'); const b = el('i', 'bar'); b.style.width = (r.priority / maxP) * 100 + '%'; bar.append(b); bar.title = `≈${r.priority} marks lost`; tr.append(bar);
     tb.append(tr);
   }
   $('#topics-empty').hidden = rows.length > 0;
@@ -287,6 +360,37 @@ function renderTrend(agg) {
   s._draw = draw; draw();
   if (!s._ro) { s._ro = new ResizeObserver(() => s._draw()); s._ro.observe(s); }
 }
+const REPO = 'chytushar07/mock-tracke';
+function renderHealth(all, agg) {
+  const box = $('#health'); box.textContent = '';
+  const n = (f) => all.filter(f).length;
+  const facts = [
+    [n((r) => r.meta.recovered), 'section(s) recovered after Chrome closed'],
+    [n((r) => r.level === 'core'), 'image(s) read from the backup strip (hidden data was stripped)'],
+    [n((r) => r.meta.verifyFailed), 'image(s) failed their save check'],
+    [n((r) => (r.meta.diag?.tickErrors || 0) > 0), 'section(s) with recorder errors'],
+    [n((r) => r.questions.some((q) => !q.stem)), 'section(s) with a question whose text was not captured'],
+    [agg.disputed || 0, 'answer key(s) disputed by Claude'],
+  ].filter(([k]) => k > 0);
+  if (!facts.length && !diagnostics.length) { box.append(el('p', 'muted', all.length ? 'No problems found in your images.' : 'Problems found in your images appear here.')); return; }
+  const ul = el('ul'); for (const [k, t] of facts) ul.append(el('li', null, `${k} ${t}`)); box.append(ul);
+  for (const d of diagnostics) {
+    const row = el('div', 'diag');
+    row.append(el('span', null, `${new Date(d.at).toLocaleString()} · ${d.host} · ${d.reason}`));
+    const b = el('button', null, 'Report on GitHub'); b.type = 'button';
+    b.onclick = async () => {
+      const body = JSON.stringify(d); let copied = false;
+      try { await navigator.clipboard.writeText(body.slice(0, 60000)); copied = true; } catch { /* clipboard blocked */ }
+      const title = encodeURIComponent(`[site] ${d.host}: ${d.reason}`.slice(0, 120));
+      const text = encodeURIComponent(`Page outline from Mock Tracker (no question text). ${copied ? 'Paste it below with Ctrl+V:' : 'Paste the outline below:'}\n\n`);
+      window.open(`https://github.com/${REPO}/issues/new?labels=diagnostic&title=${title}&body=${text}`, '_blank', 'noopener');
+      $('#healthmsg').textContent = copied ? 'Outline copied. On the GitHub page, paste it into the box and press "Submit new issue". The daily fixer picks it up.' : 'Copy failed: use the Copy outline button, then paste it on GitHub.';
+    };
+    const c = el('button', null, 'Copy outline'); c.type = 'button';
+    c.onclick = async () => { try { await navigator.clipboard.writeText(JSON.stringify(d).slice(0, 60000)); $('#healthmsg').textContent = 'Copied.'; } catch { $('#healthmsg').textContent = 'Your browser blocked copying here.'; } };
+    row.append(b, c); box.append(row);
+  }
+}
 function renderReports() {
   const list = $('#reports'); list.textContent = '';
   for (const r of H.reports.slice().reverse().slice(0, 12)) {
@@ -307,6 +411,19 @@ function renderReports() {
   $('#pick').addEventListener('change', (e) => { selected = e.target.value; renderSheet(); $('#report').textContent = ''; });
   $('#reportbtn').addEventListener('click', writeReport);
   $('#labelbtn').addEventListener('click', labelAll);
+  $('#verifybtn').addEventListener('click', verifyKeys);
+  // remembered folder (works on GitHub Pages in Chrome/Edge; not inside the claude.ai frame)
+  if (window.showDirectoryPicker && window === top) {
+    $('#remember').hidden = false;
+    const readDir = async (dir, out = []) => { for await (const [name, h] of dir.entries()) { if (h.kind === 'directory') await readDir(h, out); else if (/\.(png|json)$/i.test(name)) out.push(await h.getFile()); } return out; };
+    const useDir = async (dir) => { if ((await dir.queryPermission({ mode: 'read' })) !== 'granted' && (await dir.requestPermission({ mode: 'read' })) !== 'granted') return; ingestFiles(await readDir(dir)); };
+    $('#remember').addEventListener('click', async () => {
+      let dir = await idbGet('dir');
+      if (!dir) { try { dir = await window.showDirectoryPicker({ id: 'mocktracker', mode: 'read' }); await idbSet('dir', dir); } catch { return; } }
+      useDir(dir);
+    });
+    idbGet('dir').then((d) => { if (d) $('#remember').textContent = `Reload my MockTracker folder (${d.name})`; });
+  }
   $('#copybtn').addEventListener('click', async () => {
     if (!selected) return;
     const p = reportPrompt(selected);
