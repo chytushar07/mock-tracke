@@ -5,4 +5,8 @@ for (const [dir, files] of [['../extension/codec/', ['mtpng.js', 'metrics.js', '
   const dst = new URL(dir, import.meta.url); fs.mkdirSync(dst, { recursive: true });
   for (const f of files) fs.copyFileSync(new URL(f, src), new URL(f, dst));
 }
-console.log('codec synced to extension/codec and web/codec');
+// bundled copy of the site adapters (used until the daily fetch succeeds)
+const cfg = JSON.parse(fs.readFileSync(new URL('../extension/adapters.json', import.meta.url), 'utf8'));
+for (const a of cfg.adapters) for (const h of a.hosts) new RegExp(h); // fail loudly on a bad regex
+fs.writeFileSync(new URL('../extension/adapters.js', import.meta.url), `// GENERATED from adapters.json by scripts/sync-codec.mjs — edit adapters.json instead.\nself.MT_BUNDLED_CONFIG = ${JSON.stringify(cfg)};\n`);
+console.log('codec synced to extension/codec and web/codec; adapters.js generated');

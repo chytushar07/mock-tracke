@@ -1,0 +1,152 @@
+// End-to-end tests for v0.2 behaviour. Run: node --test --test-concurrency=1 test/e2e/e2e-v2.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs'; import path from 'node:path';
+import { serve, launch, listPngs } from './harness.mjs';
+import { decode } from '../../codec/mtpng.js';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let srv;
+test.before(async () => { srv = await serve(); });
+test.after(() => srv.close());
+const pngsIn = (dir) => listPngs(dir);
+async function decodedAll(dir) { const out = []; for (const f of pngsIn(dir)) { const b = new Uint8Array(fs.readFileSync(f)); if (b[0] === 137) out.push(await decode(b)); } return out; }
+async function waitFor(fn, ms = 20000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(400); } return null; }
+const logOf = (sw) => sw.evaluate(async () => (await chrome.storage.local.get('log')).log || []);
+
+test('shadow DOM: question and options inside an open shadow root are recorded', async () => {
+  const { ctx, downloads } = await launch();
+  const page = await ctx.newPage();
+  await page.goto('http://127.0.0.1:8765/shadow.html'); await wait(1500);
+  await page.locator('mock-question label.option').nth(2).click(); await wait(500);
+  await page.click('#next'); await wait(800);
+  await page.locator('mock-question label.option').nth(0).click(); await wait(500);
+  await page.click('#submit');
+  await waitFor(() => pngsIn(downloads).length >= 1);
+  const [d] = await decodedAll(downloads); await ctx.close();
+  assert.ok(d, 'image saved');
+  assert.equal(d.meta.section, 'QA');
+  assert.deepEqual(d.questions.map((q) => [q.label, q.final]), [['1', 2], ['2', 0]]);
+  assert.match(d.questions[0].stem, /Shadow stem 1/);
+});
+
+test('split frames: number in the page, options in a child frame', async () => {
+  const { ctx, downloads } = await launch();
+  const page = await ctx.newPage();
+  await page.goto('http://127.0.0.1:8765/frames.html'); await wait(2500);
+  const fr = page.frameLocator('#f');
+  await fr.locator('label').nth(1).click(); await wait(600);
+  await page.click('#next'); await wait(2500);
+  await fr.locator('label').nth(3).click(); await wait(600);
+  await page.click('#submit'); // removes the options frame: the section ends ~20 s later unless the frame comes back
+  await waitFor(() => pngsIn(downloads).length >= 1, 45000);
+  const [d] = await decodedAll(downloads); await ctx.close();
+  assert.ok(d, 'image saved');
+  assert.equal(d.meta.section, 'DILR'); assert.equal(d.meta.endReason, 'page-closed');
+  assert.equal(d.meta.diag.frame, 'child');
+  assert.deepEqual(d.questions.map((q) => [q.label, q.final]), [['1', 1], ['2', 3]]);
+});
+
+test('soft guard: paused and logged until the owner allows the site', async () => {
+  const { ctx, downloads, sw } = await launch(undefined, ['--host-resolver-rules=MAP mettl.com 127.0.0.1']);
+  const page = await ctx.newPage();
+  await page.goto('http://mettl.com:8765/?sections=QA&n=3&tita=0'); await wait(2500);
+  assert.equal((await sw.evaluate(async () => (await self.__mt.headers()).length)), 0, 'nothing recorded before allowing');
+  const log1 = await logOf(sw);
+  assert.ok(log1.some((e) => e.kind === 'guard' && /mettl\.com/.test(e.msg) && /also runs real exams/.test(e.msg)), 'stop is logged with the reason');
+  const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ url: '*://mettl.com/*' }))[0].id);
+  await sw.evaluate((id) => self.__mt.allowSite('mettl.com', id), tabId); // what the popup's "Record anyway" does
+  await wait(1500);
+  await page.locator('#options .opt').nth(1).click(); await wait(500);
+  await page.click('#submit-section');
+  await waitFor(() => pngsIn(downloads).length >= 1);
+  const ds = await decodedAll(downloads); await ctx.close();
+  assert.equal(ds.length, 1); assert.equal(ds[0].meta.platform, 'mettl.com');
+});
+
+test('hard guard cannot be loosened by remote site settings', async () => {
+  const { ctx, sw } = await launch();
+  const r = await sw.evaluate(() => self.MT_GUARD.check('onvue.com', '', { softGuard: [], extraHardGuard: [], adapters: [] }));
+  await ctx.close();
+  assert.equal(r.level, 'hard');
+});
+
+test('solutions page is captured automatically (no click)', async () => {
+  const { ctx, downloads } = await launch();
+  const page = await ctx.newPage();
+  await page.goto('http://localhost:8765/?sections=QA&n=3&tita=0'); await wait(1200);
+  await page.locator('#options .opt').nth(1).click(); await wait(500);
+  await page.click('#submit-section');
+  await waitFor(() => pngsIn(downloads).length >= 1);
+  await page.goto('http://localhost:8765/review.html?section=QA');
+  await waitFor(() => pngsIn(downloads).length >= 2, 15000);
+  const ds = await decodedAll(downloads); await ctx.close();
+  const rv = ds.find((d) => d.kind === 'review');
+  assert.ok(rv, 'review image saved automatically');
+  assert.equal(ds.filter((d) => d.kind === 'review').length, 1, 'captured once');
+});
+
+test('page reload mid-section resumes the same section (one image, no loss)', async () => {
+  const { ctx, downloads } = await launch();
+  const page = await ctx.newPage();
+  await page.goto('http://localhost:8765/?sections=VARC&n=3&tita=0'); await wait(1200);
+  await page.locator('#options .opt').nth(1).click(); await wait(2200);
+  await page.reload(); await wait(2000);
+  await page.click('#next'); await wait(700);
+  await page.locator('#options .opt').nth(3).click(); await wait(500);
+  await page.click('#submit-section');
+  await waitFor(() => pngsIn(downloads).length >= 1); await wait(2000);
+  const ds = await decodedAll(downloads); await ctx.close();
+  assert.equal(ds.length, 1, 'one image for the section');
+  assert.equal(ds[0].meta.diag.resumed, 1);
+  assert.deepEqual(ds[0].questions.map((q) => [q.label, q.final]), [['1', 1], ['2', 3]]);
+});
+
+test('half-detected test page saves a page outline without question text', async () => {
+  const { ctx, downloads, sw } = await launch();
+  const page = await ctx.newPage();
+  await page.goto('http://127.0.0.1:8765/canvas-test.html');
+  const f = await waitFor(() => fs.existsSync(downloads) && fs.readdirSync(downloads).map((x) => path.join(downloads, x)).find((p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')).kind === 'mocktracker-diagnostic'; } catch { return false; } }), 25000);
+  const lg = await logOf(sw); await ctx.close();
+  assert.ok(f, 'diagnostic saved');
+  const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+  assert.match(j.reason, /half-detected/);
+  assert.ok(JSON.stringify(j.skeleton).includes('"canvas"'));
+  assert.ok(!JSON.stringify(j).includes('Options drawn on a canvas'), 'no page text beyond short labels');
+  assert.ok(lg.some((e) => e.kind === 'diag'));
+});
+
+test('site settings are data: a newer stored config switches the adapter', async () => {
+  const { ctx, downloads, sw } = await launch();
+  const bundled = await sw.evaluate(async () => (await self.__mt.getConfig()).version);
+  await sw.evaluate(async () => {
+    const c = structuredClone(self.MT_BUNDLED_CONFIG); c.version = 999;
+    c.adapters.push({ ...c.adapters[0], id: 'remote-test', hosts: ['^127\\.0\\.0\\.1$'] });
+    await chrome.storage.local.set({ cfg: c, cfgFetchedAt: Date.now() });
+  });
+  const page = await ctx.newPage();
+  await page.goto('http://127.0.0.1:8765/?sections=QA&n=2&tita=0'); await wait(1500);
+  await page.locator('#options .opt').nth(0).click(); await wait(500); await page.click('#submit-section');
+  await waitFor(() => pngsIn(downloads).length >= 1);
+  const [d] = await decodedAll(downloads);
+  const bad = await sw.evaluate(async () => { await chrome.storage.local.set({ cfg: { version: 1000, adapters: [{ id: 'x', hosts: ['('] }] } }); return (await self.__mt.getConfig()).version; });
+  await ctx.close();
+  assert.ok(bundled >= 2);
+  assert.equal(d.meta.adapter, 'remote-test'); assert.equal(d.meta.diag.cfg, 999);
+  assert.equal(bad, bundled, 'an invalid config is ignored');
+});
+
+test('safety copy: images can be re-saved from inside the extension', async () => {
+  const { ctx, downloads, sw } = await launch();
+  const page = await ctx.newPage();
+  await page.goto('http://localhost:8765/?sections=QA&n=2&tita=0'); await wait(1200);
+  await page.locator('#options .opt').nth(0).click(); await wait(500); await page.click('#submit-section');
+  await waitFor(() => pngsIn(downloads).length >= 1);
+  const copies = await sw.evaluate(async () => (await self.__mt.allCopies()).map((c) => c.filename));
+  const r = await sw.evaluate(() => self.__mt.resaveAll());
+  await waitFor(() => pngsIn(downloads).length >= 2);
+  const ds = await decodedAll(downloads); await ctx.close();
+  assert.equal(copies.length, 1); assert.match(copies[0], /^MockTracker\//);
+  assert.equal(r.count, 1);
+  assert.equal(ds.length, 2); assert.equal(ds[0].meta.sid, ds[1].meta.sid, 'same section, so the website keeps one');
+});

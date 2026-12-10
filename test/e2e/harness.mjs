@@ -26,6 +26,6 @@ export async function launch(userDataDir = fs.mkdtempSync(path.join(os.tmpdir(),
   return { ctx, sw, downloads, userDataDir };
 }
 export function listPngs(dir) {
-  const out = []; const walk = (d) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else out.push(p); } };
+  const out = []; const walk = (d) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (!p.endsWith('.crdownload')) out.push(p); } };
   if (fs.existsSync(dir)) walk(dir); return out;
 }

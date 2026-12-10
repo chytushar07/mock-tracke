@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Split Frame Mock Test</title></head><body>
+<div class="tabs"><span class="active">DILR</span></div>
+<h3 id="lbl">Question No. 1</h3>
+<iframe id="f" src="frame-opts.html" width="600" height="300"></iframe>
+<div><button id="next">Save &amp; Next</button> <button id="submit">Submit Section</button></div>
+<script>
+// Question number lives in the top page; the options live in a child frame.
+let cur = 0; const N = 3; const f = document.getElementById('f');
+const show = () => { document.getElementById('lbl').textContent = `Question No. ${cur + 1}`; f.contentWindow.postMessage({ q: cur }, '*'); };
+document.getElementById('next').onclick = () => { cur = Math.min(N - 1, cur + 1); show(); };
+document.getElementById('submit').onclick = () => { document.getElementById('lbl').remove(); f.remove(); };
+</script></body></html>

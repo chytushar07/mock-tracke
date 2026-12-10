@@ -1,0 +1,22 @@
+# Site adapters (data, not code)
+
+`adapters.json` is fetched daily from `main` on GitHub, so a fix pushed here reaches every installed extension within a day, with no reinstall. Only CSS selectors and regex strings: no code.
+
+| Field | Meaning |
+|---|---|
+| `id` | short name, saved in each image's `meta.adapter` |
+| `hosts` | regex strings matched against `location.hostname` |
+| `exam` | `"CAT"`/`"GMAT"` to force, or null to infer |
+| `question` | container of the current question |
+| `label` | element whose text holds the question number |
+| `stem` | question text element |
+| `options` | each answer option element |
+| `selected` | selector an option matches when chosen (default `:checked` inside it) |
+| `tita` | type-in answer input |
+| `section` | element with the active section name |
+| `mock` | element with the mock's name |
+| `mark` | element present only when the question is marked for review |
+| `submit` | buttons that end a section |
+| `review` | solutions page: `item` (one per question), `label`, `correct`, `yours`, `time`, `solution` |
+
+Rules: keep JSON valid (CI parses it), test with a page outline from `diagnostics/` as a fixture, and never remove a site from `softGuard`/`extraHardGuard` without the owner's say-so.

@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Shadow Mock Test</title></head><body>
+<div class="tabs"><span class="active">QA</span></div>
+<mock-question></mock-question>
+<button id="next">Save &amp; Next</button> <button id="submit">Submit Section</button>
+<div id="done" hidden>Submitted.</div>
+<script>
+// Question UI rendered entirely inside an open shadow root (like some web-component test players).
+let cur = 0; const N = 3; const A = {};
+class MockQuestion extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: 'open' }); }
+  render() {
+    this.shadowRoot.innerHTML = `<div class="q"><div class="lbl">Question No. ${cur + 1}</div><p>Shadow stem ${cur + 1}: find x if x² = ${(cur + 2) ** 2}.</p>
+      ${[0, 1, 2, 3].map((k) => `<label class="option"><input type="radio" name="o" value="${k}" ${A[cur] === k ? 'checked' : ''}> ${String.fromCharCode(65 + k)}) ${k + cur}</label>`).join('<br>')}</div>`;
+    this.shadowRoot.querySelectorAll('input').forEach((i) => i.addEventListener('change', () => { A[cur] = +i.value; }));
+  }
+  connectedCallback() { this.render(); }
+}
+customElements.define('mock-question', MockQuestion);
+const el = document.querySelector('mock-question');
+document.getElementById('next').onclick = () => { cur = Math.min(N - 1, cur + 1); el.render(); };
+document.getElementById('submit').onclick = () => { el.remove(); document.getElementById('next').remove(); document.getElementById('done').hidden = false; };
+</script></body></html>

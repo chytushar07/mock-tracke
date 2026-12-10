@@ -1,19 +1,51 @@
 {
   "manifest_version": 3,
   "name": "Mock Tracker",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Records your CAT/GMAT practice mocks (time, answer changes, questions) into one PNG per section.",
-  "permissions": ["storage", "unlimitedStorage", "downloads", "tabs", "alarms"],
-  "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js", "type": "module" },
-  "content_scripts": [{
-    "matches": ["http://*/*", "https://*/*", "file://*/*"],
-    "js": ["guard.js", "adapters.js", "content.js"],
-    "all_frames": true,
-    "run_at": "document_idle"
-  }],
-  "action": { "default_popup": "popup.html", "default_title": "Mock Tracker" },
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "downloads",
+    "tabs",
+    "alarms",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*",
+        "file://*/*"
+      ],
+      "js": [
+        "guard.js",
+        "adapters.js",
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle",
+      "match_about_blank": true,
+      "match_origin_as_fallback": true
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Mock Tracker"
+  },
   "commands": {
-    "toggle-recording": { "suggested_key": { "default": "Alt+Shift+M" }, "description": "Start/stop recording this tab" }
+    "toggle-recording": {
+      "suggested_key": {
+        "default": "Alt+Shift+M"
+      },
+      "description": "Start/stop recording this tab"
+    }
   }
 }

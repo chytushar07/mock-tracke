@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div id="stem"></div><div id="opts"></div>
+<script>
+const A = {}; let q = 0;
+function render() {
+  document.getElementById('stem').textContent = `Set stem for question ${q + 1}: who sits third from the left?`;
+  document.getElementById('opts').innerHTML = [0, 1, 2, 3].map((k) => `<label><input type="radio" name="o" value="${k}" ${A[q] === k ? 'checked' : ''}> Option ${String.fromCharCode(65 + k)}</label>`).join('<br>');
+  document.querySelectorAll('input').forEach((i) => i.addEventListener('change', () => { A[q] = +i.value; }));
+}
+addEventListener('message', (e) => { q = e.data.q; render(); });
+render();
+</script></body></html>

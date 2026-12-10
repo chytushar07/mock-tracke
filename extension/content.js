@@ -1,20 +1,45 @@
 // Mock Tracker content script. Watches a mock-test page, turns what happens into
 // events (SPEC §2) and streams them to the service worker every ~1.5 s.
-(() => {
+(async () => {
   if (window.__mtLoaded) return; window.__mtLoaded = true;
   const host = location.hostname;
+  const IS_TOP = window === top;
   const send = (msg) => { try { return chrome.runtime.sendMessage(msg).catch(() => null); } catch { return Promise.resolve(null); } };
-  if (self.MT_GUARD.isGuarded(host, navigator.userAgent)) { if (window === top) send({ type: 'guard', host }); return; }
+  const errSeen = new Map();
+  const logError = (where, e) => { const m = `${where}: ${e?.message || e}`; const t = Date.now(); if (t - (errSeen.get(m) || 0) < 60000) return; errSeen.set(m, t); send({ type: 'log', level: 'error', kind: 'content', host, msg: m.slice(0, 300) }); };
+
+  // config (site adapters etc.) is data refreshed daily by the service worker; bundled copy as fallback
+  const cfg = (await Promise.race([send({ type: 'config' }), new Promise((r) => setTimeout(() => r(null), 1500))]))?.config || self.MT_BUNDLED_CONFIG || { adapters: [] };
+  const g = self.MT_GUARD.check(host, navigator.userAgent, cfg);
+  if (g.level === 'hard') { if (IS_TOP) send({ type: 'guard', host, level: 'hard', rule: g.rule }); return; }
+  if (g.level === 'soft') {
+    const ok = await send({ type: 'siteAllowed', host });
+    if (!ok?.allowed) {
+      if (IS_TOP) send({ type: 'guard', host, level: 'soft', rule: g.rule });
+      await new Promise((res) => chrome.runtime.onMessage.addListener(function l(m) { if (m?.type === 'allowSite' && m.host === host) { chrome.runtime.onMessage.removeListener(l); res(); } }));
+    }
+  }
 
   const EV = { Q_ENTER: 1, Q_LEAVE: 2, SELECT: 3, CLEAR: 4, TEXT: 5, MARK: 6, UNMARK: 7, FOCUS_LOST: 8, FOCUS_GAIN: 9, IDLE_START: 10, IDLE_END: 11, HOVER_OPT: 12, SCROLL: 13, SUBMIT: 14, PAUSE: 15, CALC: 16 };
-  const AD = (self.MT_ADAPTERS || []).find((a) => a.hosts.some((r) => r.test(host))) || { id: 'generic' };
+  const hostMatch = (a) => (a.hosts || []).some((h) => { try { return new RegExp(h, 'i').test(host); } catch { return false; } });
+  const AD = (cfg.adapters || []).find(hostMatch) || { id: 'generic' };
   const LABEL_RE = /\bQ(?:uestion|ues\.?|\.)?\s*(?:No\.?|Number|#)?\s*[:.\-]?\s*(\d{1,3})(?:\s*(?:of|\/)\s*(\d{1,3}))?\b/i;
   const SECTION_RE = /\b(VARC|DILR|LRDI|QA|QUANT(?:ITATIVE)?(?:\s+APTITUDE)?|VERBAL(?:\s+(?:ABILITY|REASONING))?|DATA\s+INSIGHTS|DATA\s+INTERPRETATION|LOGICAL\s+REASONING|READING\s+COMPREHENSION|SECTION\s+\d)\b/i;
   const SUBMIT_RE = /\b(submit|end\s+(?:test|section|exam)|finish)\b/i;
   const IDLE_MS = 20000, PAUSE_GAP_MS = 90000, FLUSH_MS = 1500, TICK_MS = 300;
 
-  const q1 = (sel, root = document) => { if (!sel) return null; try { return root.querySelector(sel); } catch { return null; } };
-  const qa = (sel, root = document) => { if (!sel) return []; try { return [...root.querySelectorAll(sel)]; } catch { return []; } };
+  // shadow-DOM aware queries: with no root, search the document and every open shadow root
+  let rootsCache = { at: 0, list: [document] };
+  function roots() {
+    const t = Date.now(); if (t - rootsCache.at < 3000) return rootsCache.list;
+    const list = [document];
+    const walk = (r) => { for (const e of r.querySelectorAll('*')) if (e.shadowRoot) { list.push(e.shadowRoot); walk(e.shadowRoot); } };
+    try { walk(document); } catch { /* ignore */ }
+    rootsCache = { at: t, list }; return list;
+  }
+  const q1 = (sel, root) => { if (!sel) return null; for (const r of root ? [root] : roots()) { try { const e = r.querySelector(sel); if (e) return e; } catch { return null; } } return null; };
+  const qa = (sel, root) => { if (!sel) return []; const out = []; for (const r of root ? [root] : roots()) { try { out.push(...r.querySelectorAll(sel)); } catch { return []; } } return out; };
+  let shared = null; // question label reported by another frame of this tab
   const vis = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const txt = (el) => (el ? (el.innerText || el.textContent || '').replace(/\s+\n/g, '\n').trim() : '');
   const uuid = () => (self.crypto?.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
@@ -22,18 +47,21 @@
   // ---------------- page reading ----------------
   function findLabel() {
     if (AD.label) { const el = q1(AD.label); if (el && vis(el)) { const t = txt(el); const m = t.match(/(\d{1,3})/); return { el, text: t.slice(0, 40), num: m ? +m[1] : null }; } return null; }
-    const w = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
-    let n, k = 0;
-    while ((n = w.nextNode()) && k++ < 4000) {
-      const s = n.nodeValue; if (!s || s.length > 80) continue;
-      const m = s.match(LABEL_RE); if (!m) continue;
-      const el = n.parentElement; if (!vis(el)) continue;
-      return { el, text: s.trim().slice(0, 40), num: +m[1] };
+    let k = 0;
+    for (const r of roots()) {
+      const w = document.createTreeWalker(r === document ? (document.body || document.documentElement) : r, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = w.nextNode()) && k++ < 6000) {
+        const s = n.nodeValue; if (!s || s.length > 80) continue;
+        const m = s.match(LABEL_RE); if (!m) continue;
+        const el = n.parentElement; if (!el || !vis(el)) continue;
+        return { el, text: s.trim().slice(0, 40), num: +m[1] };
+      }
     }
     return null;
   }
   function findOptions(scope) {
-    const root = scope || document;
+    const root = scope || undefined;
     if (AD.options) {
       const els = qa(AD.options, root).filter(vis);
       const sel = els.findIndex((e) => { try { return e.matches(AD.selected || ':checked') || !!q1('input:checked', e); } catch { return !!q1('input:checked', e); } });
@@ -53,7 +81,7 @@
   function commonAncestor(a, b) { if (!a) return b; if (!b) return a; const s = new Set(); for (let x = a; x; x = x.parentElement) s.add(x); for (let y = b; y; y = y.parentElement) if (s.has(y)) return y; return document.body; }
   function findTita(scope) {
     if (AD.tita) { const el = q1(AD.tita); return el && vis(el) ? el : null; }
-    const ins = qa('input[type=text], input[type=number], input:not([type])', scope || document).filter((e) => vis(e) && !/search|email|name|pass/i.test(e.name + e.id + e.placeholder));
+    const ins = qa('input[type=text], input[type=number], input:not([type])', scope || undefined).filter((e) => vis(e) && !/search|email|name|pass/i.test(e.name + e.id + e.placeholder));
     return ins.length === 1 ? ins[0] : null;
   }
   function findSection() {
@@ -69,10 +97,11 @@
     return 'OTHER';
   }
   function readState() {
-    const label = findLabel();
+    let label = findLabel();
+    if (!label && shared && Date.now() - shared.at < 5000) label = { el: null, text: shared.text, num: shared.num, shared: true };
     const container = AD.question ? q1(AD.question) : null;
     const opt = findOptions(container || (label ? commonAncestorScope(label.el) : null));
-    let scope = container || (opt.els.length ? commonAncestor(label?.el, opt.els[0]) : null);
+    let scope = container || (opt.els.length ? (label?.el ? commonAncestor(label.el, opt.els[0]) : commonAncestor(opt.els[0], opt.els[opt.els.length - 1])?.parentElement) : null);
     let tita = null;
     if (!opt.els.length) {
       if (AD.tita) tita = findTita(null);
@@ -80,10 +109,11 @@
       scope ||= label?.el?.parentElement || null;
     }
     const marked = AD.mark ? !!q1(AD.mark) : null;
-    return { label, opt, tita, scope, marked, section: findSection() };
+    const sharedFresh = shared && Date.now() - shared.at < 5000;
+    return { label, opt, tita, scope, marked, section: findSection() || (sharedFresh ? shared.section || '' : '') };
   }
   // generic: search options near the label first (up to 6 ancestors), else whole page
-  function commonAncestorScope(el) { let x = el; for (let k = 0; k < 6 && x; k++, x = x.parentElement) { const o = findOptions(x); if (o.els.length >= 2) return x; } return null; }
+  function commonAncestorScope(el) { if (!el) return null; let x = el; for (let k = 0; k < 6 && x; k++, x = x.parentElement) { const o = findOptions(x); if (o.els.length >= 2) return x; } return null; }
 
   // ---------------- question content capture ----------------
   async function captureImages(scope) {
@@ -128,16 +158,25 @@
   }
   function upsertQ(i, fields) { const q = S.qs.get(i) || { i }; Object.assign(q, fields); S.qs.set(i, q); S.dirty.add(i); }
 
-  function start(section) {
-    const sid = uuid();
-    S = { sid, t0: now(), lastT: 0, seq: 0, section, cur: null, curLabel: null, sel: new Map(), tita: new Map(), marked: new Map(), idx: new Map(), qs: new Map(), dirty: new Set(), strings: [], newStrings: [], submitAt: null, noLabelSince: null, lastEvent: now(), hover: null, lastCursor: 0, lastScroll: 0,
+  let starting = false; const endedSids = new Set();
+  async function start(section) {
+    if (starting || S) return; starting = true;
+    // resume the same section after a page reload or an extension update (same tab + url, active < 3 min)
+    const url = location.origin + location.pathname;
+    let r = await Promise.race([send({ type: 'resume', url, section }), new Promise((res) => setTimeout(() => res(null), 1500))]);
+    starting = false; if (S) return;
+    if (r?.sid && endedSids.has(r.sid)) r = null; // never resume a section this page already ended
+    const sid = r?.sid || uuid();
+    S = { sid, t0: r?.t0 ?? now(), lastT: 0, seq: r?.nextSeq ?? 0, section: r?.section || section, cur: null, curLabel: null, sel: new Map(), tita: new Map(), marked: new Map(), idx: new Map(), qs: new Map(), dirty: new Set(), strings: [], newStrings: [], submitAt: null, noLabelSince: null, lastEvent: now(), hover: null, lastCursor: 0, lastScroll: 0,
       buf: { events: [], cursor: [] },
-      meta: { sid, exam: inferExam(section), platform: host, mock: (AD.mock ? txt(q1(AD.mock)) : '') || document.title.slice(0, 80), section, startUtc: new Date().toISOString(), tzOffsetMin: -new Date().getTimezoneOffset(), adapter: AD.id, url: location.origin + location.pathname } };
+      meta: r?.meta || { sid, exam: inferExam(section), platform: host, mock: (AD.mock ? txt(q1(AD.mock)) : '') || document.title.slice(0, 80), section, startUtc: new Date(now()).toISOString(), tzOffsetMin: -new Date().getTimezoneOffset(), adapter: AD.id, url } };
+    S.meta.diag = { cfg: cfg.version ?? null, frame: IS_TOP ? 'top' : 'child', tickErrors: 0, resumed: (S.meta.diag?.resumed || 0) + (r?.sid ? 1 : 0) };
+    if (r?.sid) { S.lastT = Math.max(0, now() - S.t0); S.strings = new Array(r.stringsCount || 0).fill(null); send({ type: 'log', kind: 'resume', host, msg: `Resumed section ${S.section || ''} (${sid.slice(0, 8)}) after a reload` }); }
     flush(true);
   }
   async function end(reason) {
     if (!S) return;
-    const s = S;
+    const s = S; endedSids.add(s.sid);
     if (s.cur !== null) push(EV.Q_LEAVE, s.cur);
     S = null;
     await flush(false, s);
@@ -166,20 +205,31 @@
       let stem = AD.stem ? txt(q1(AD.stem)) : txt(scope);
       for (const o of optTexts) if (o) stem = stem.replace(o, '');
       stem = stem.replace(st.label.text, '').trim().slice(0, 20000);
-      upsertQ(i, { label: st.label.num != null ? String(st.label.num) : st.label.text, type: st.opt.els.length ? 'mcq' : st.tita ? 'tita' : 'unknown', stem, options: optTexts, final: S.qs.get(i)?.final ?? null });
+      upsertQ(i, { label: st.label.num != null ? String(st.label.num) : st.label.text, type: st.opt.els.length ? 'mcq' : st.tita ? 'tita' : 'unknown', stem, options: optTexts }); // final only comes from answer events (keeps it across a resume)
       const passage = findPassage(scope); if (passage) upsertQ(i, { passage });
       const s0 = S; captureImages(scope).then((imgs) => { if (S === s0 && imgs.length) upsertQ(i, { images: imgs }); });
     }
   }
 
-  function tick() {
+  let partialSince = null, diagSent = false, lastLabelSent = 0, lastLabelText = null;
+  const looksLikeTest = () => /mock|test|exam|quiz|practice|sim/i.test(location.href + ' ' + document.title) || SECTION_RE.test(document.title);
+  function tick() { try { tickInner(); } catch (e) { if (S) S.meta.diag.tickErrors++; logError('tick', e); } }
+  function tickInner() {
     const t0 = now(); const gap = t0 - lastTick; lastTick = t0;
     if (S && gap > PAUSE_GAP_MS) push(EV.PAUSE, S.cur, Math.round((gap - TICK_MS) / 1000));
-    let st; try { st = readState(); } catch { return; }
+    let st; try { st = readState(); } catch (e) { logError('readState', e); return; }
+    // a frame that shows the question number but not the options shares it with the tab's other frames
+    if (st.label && !st.label.shared && !st.opt.els.length && !st.tita && (st.label.text !== lastLabelText || t0 - lastLabelSent > 2000)) {
+      lastLabelText = st.label.text; lastLabelSent = t0; send({ type: 'frameLabel', text: st.label.text, num: st.label.num, section: st.section });
+    }
     const ok = !!st.label && (st.opt.els.length >= 2 || !!st.tita);
     if (!S) {
       seenOk = ok || (forced && (st.label || st.opt.els.length >= 2)) ? seenOk + 1 : 0;
-      if (seenOk >= 2) start(st.section);
+      if (seenOk >= 2) { start(st.section); return; }
+      // stuck half-detected on a page that looks like a test: save an outline (no question text) so it can be fixed
+      const partial = !ok && (!!st.label || st.opt.els.length >= 2) && looksLikeTest();
+      if (!partial) partialSince = null; else partialSince ??= t0;
+      if (partial && !diagSent && t0 - partialSince > 15000) { diagSent = true; sendDiag(`half-detected: label=${!!st.label} options=${st.opt.els.length} tita=${!!st.tita}`, st); }
       return;
     }
     if (st.section && S.section && st.section !== S.section && S.qs.size) { end('section'); seenOk = 2; start(st.section); return; }
@@ -249,7 +299,9 @@
   addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus() && document.activeElement?.tagName !== 'IFRAME') lost(); }, 200));
   addEventListener('focus', gained);
   document.addEventListener('visibilitychange', () => (document.hidden ? lost() : gained()));
-  addEventListener('pagehide', () => { if (S) flush(); });
+  // frame removed / page closed / reload: flush and tell the service worker; it ends the section
+  // unless the same page comes back within 20 s (a reload resumes the same section)
+  addEventListener('pagehide', () => { if (S) { flush(); send({ type: 'detached', sid: S.sid }); } });
 
   lastTick = now(); lastInput = now();
   // ---------------- timers ----------------
@@ -261,6 +313,50 @@
     }
   }, TICK_MS);
   setInterval(() => { flush(); retryFailed(); }, FLUSH_MS);
+
+  // solutions pages are captured automatically (once per page) when they show >= 3 answer keys
+  let reviewSent = false;
+  const autoReview = () => {
+    if (S || reviewSent) return;
+    try {
+      const items = captureReview();
+      if (items.filter((i) => i.correct != null).length >= 3) {
+        reviewSent = true;
+        send({ type: 'review', auto: true, platform: host, mock: (AD.mock ? txt(q1(AD.mock)) : '') || document.title.slice(0, 80), section: findSection(), exam: inferExam(findSection()), items });
+      }
+    } catch (e) { logError('autoReview', e); }
+  };
+  [1500, 4000, 8000, 15000, 30000].forEach((ms) => setTimeout(autoReview, ms));
+
+  // ---------------- diagnostics: page outline without question text ----------------
+  function skeleton() {
+    let n = 0;
+    const keep = (x) => (x.length <= 24 ? x : `[${x.length} chars]`);
+    const ser = (el, d) => {
+      if (!el || n++ > 6000 || d > 40) return null;
+      const tag = (el.tagName || '').toLowerCase(); if (['script', 'style', 'noscript', 'svg', 'link', 'meta'].includes(tag)) return null;
+      const o = { t: tag };
+      if (el.id) o.id = String(el.id).slice(0, 60);
+      if (typeof el.className === 'string' && el.className) o.c = el.className.slice(0, 80);
+      for (const a of ['role', 'type', 'name', 'aria-checked', 'aria-selected', 'aria-pressed', 'aria-label', 'for']) { const v = el.getAttribute?.(a); if (v) (o.a ||= {})[a] = keep(v.slice(0, 60)); }
+      if (tag === 'iframe') { try { o.src = new URL(el.src, location.href).host; } catch { o.src = ''; } }
+      if (tag === 'input') o.checked = !!el.checked;
+      if (tag === 'canvas') o.canvas = `${el.width}x${el.height}`;
+      const own = [...el.childNodes].filter((x) => x.nodeType === 3).map((x) => x.nodeValue.trim()).filter(Boolean).join(' ');
+      if (own) o.x = keep(own);
+      const kids = [...el.children, ...(el.shadowRoot ? el.shadowRoot.children : [])].map((c) => ser(c, d + 1)).filter(Boolean);
+      if (el.shadowRoot) o.shadow = true;
+      if (kids.length) o.k = kids;
+      return o;
+    };
+    return ser(document.body || document.documentElement, 0);
+  }
+  function sendDiag(reason, st) {
+    st ||= (() => { try { return readState(); } catch { return null; } })();
+    send({ type: 'diag', reason, host, path: location.pathname.slice(0, 120), title: document.title.slice(0, 60), frame: IS_TOP ? 'top' : 'child', adapter: AD.id, cfgVersion: cfg.version ?? null,
+      state: st ? { label: st.label?.text || null, sharedLabel: !!st.label?.shared, options: st.opt.els.length, tita: !!st.tita, section: st.section || null, shadowRoots: roots().length - 1 } : null,
+      recording: !!S, skeleton: skeleton() });
+  }
 
   // ---------------- review page capture ----------------
   function norm(v) { return v == null ? null : String(v).trim().replace(/^option\s*/i, '').replace(/[()]/g, '').trim(); }
@@ -292,6 +388,8 @@
 
   chrome.runtime.onMessage.addListener((msg, _s, reply) => {
     if (msg?.type === 'toggle') { if (S) { end('manual'); forced = false; } else { forced = true; } reply({ ok: true }); }
+    else if (msg?.type === 'sharedLabel') { if (msg.text) shared = { text: msg.text, num: msg.num, section: msg.section, at: Date.now() }; }
+    else if (msg?.type === 'diagnose') { sendDiag('manual: owner says this page is not recording correctly'); reply({ ok: true }); }
     else if (msg?.type === 'status') { reply({ recording: !!S, sid: S?.sid, section: S?.section, questions: S?.qs.size || 0, adapter: AD.id }); }
     else if (msg?.type === 'captureReview') {
       const items = captureReview();
