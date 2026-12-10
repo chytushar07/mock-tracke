@@ -113,3 +113,12 @@ All functions are ES-module exports; all byte values are `Uint8Array`; all async
 - **Safety copy**: each saved image is also kept in the extension's IndexedDB for 30 days; popup can re-save them. A file saved outside `MockTracker/` raises a warning.
 - **Updates** never apply while a section is recording or saving.
 - `meta.diag = {cfg, frame, tickErrors, resumed}` in every image.
+
+### 8.1 History API additions (v0.2)
+- `.unlabeled(limit)` items also carry `set` (same value for questions sharing an RC passage / DILR set, else null), `passage` (≤300 chars), `options` (≤6 × ≤80 chars), `solution` (≤300 chars).
+- `.setLabels([{fp, topic, subtopic, difficulty, confidence (0..1), source}])` — `source` ∈ `claude` (default) | `claude-strong` | `user`. A `user` label is never replaced by a non-user label.
+- `.lowConfidence(limit, below = 0.6)` — fps whose label has `source === 'claude'` and `confidence < below`.
+- `.toVerify(limit)` — one item per fingerprint for questions answered wrong (`correct === false`) with a known `answer` and a stem, not yet verified: `{fp, exam, section, stem, passage, options, key, yours, solution}`.
+- `.setVerdicts([{fp, verdict: 'agree'|'disagree'|'unsure', confidence, claudeAnswer, note}])`. A question is **disputed** when `verdict === 'disagree'` and `confidence ≥ 0.8` (missing confidence counts as 1). Disputed questions count as not judged (`correct` treated as null, `second_guess`/`rush` dropped) in `aggregates()`; `aggregates().disputed` counts them.
+- `aggregates().byTopic[k]` adds `smoothed = (correct + 5·p) / (judged + 5)` with `p` = that exam-section's accuracy, `priority = (1 − smoothed) · judged` (estimated marks lost), `lowData = judged < 8`. `reportInput` topic rows are sorted by `priority` and are `[key, n, accuracy, smoothed, avgTimeS, changesPerQ]`.
+- `toJSON`/`fromJSON` keep `verdicts` and label `source`/`confidence`.
