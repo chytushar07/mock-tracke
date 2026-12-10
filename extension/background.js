@@ -25,6 +25,22 @@ function toDataUrl(bytes) {
   return 'data:image/png;base64,' + btoa(s);
 }
 
+// ---------- quiet saving: no download bubble/shelf pops up for Mock Tracker's own files ----------
+// Chrome's download UI is switched off only while our files are being written, then switched back on,
+// so the person's own downloads still show normally.
+const ourDownloads = new Set(); let uiTimer = null;
+async function setDownloadUi(enabled) { try { await chrome.downloads.setUiOptions({ enabled }); } catch { /* older Chrome: ignore */ } }
+async function quietDownload(opts) {
+  clearTimeout(uiTimer); await setDownloadUi(false);
+  try { const id = await chrome.downloads.download(opts); ourDownloads.add(id); return id; }
+  finally { uiTimer = setTimeout(() => { if (!ourDownloads.size) setDownloadUi(true); }, 1500); }
+}
+chrome.downloads.onChanged.addListener((d) => {
+  if (!d.state || d.state.current === 'in_progress' || !ourDownloads.has(d.id)) return;
+  ourDownloads.delete(d.id);
+  if (!ourDownloads.size) { clearTimeout(uiTimer); uiTimer = setTimeout(() => setDownloadUi(true), 1500); }
+});
+
 // ---------- log: every stop, skip, error and fix is recorded (popup shows the latest) ----------
 let logQ = Promise.resolve();
 const logSeen = new Map();
@@ -111,7 +127,7 @@ async function saveQuestionImages(meta, questions, events) {
     try {
       const bytes = await encodeQuestion({ meta: { sid: meta.sid, exam: meta.exam, platform: meta.platform, mock: meta.mock, section: meta.section, startUtc: meta.startUtc, tzOffsetMin: meta.tzOffsetMin, url: meta.url }, i: q.i, question: q, metrics: m, events: evs }, await composeShots(mine));
       const filename = fileName({ ...meta, kind: 'question', label: q.label, i: q.i });
-      await chrome.downloads.download({ url: toDataUrl(bytes), filename, conflictAction: 'uniquify', saveAs: false });
+      await quietDownload({ url: toDataUrl(bytes), filename, conflictAction: 'uniquify', saveAs: false });
       n++;
     } catch (e) { log({ level: 'warn', kind: 'question', msg: `Question image ${q.label} failed: ${e.message}` }); }
   }
@@ -127,7 +143,7 @@ async function keepCopy(sid, filename, bytes) {
 async function allCopies() { try { const d = await idb(); return await new Promise((res) => { const q = d.transaction('images').objectStore('images').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); }); } catch { return []; } }
 async function resaveAll() {
   const list = await allCopies();
-  for (const r of list) await chrome.downloads.download({ url: toDataUrl(r.bytes), filename: r.filename, conflictAction: 'uniquify', saveAs: false }).catch(() => {});
+  for (const r of list) await quietDownload({ url: toDataUrl(r.bytes), filename: r.filename, conflictAction: 'uniquify', saveAs: false }).catch(() => {});
   log({ kind: 'safety', msg: `Re-saved ${list.length} image(s) from the safety copy` });
   return { ok: true, count: list.length };
 }
@@ -179,7 +195,7 @@ async function finalize(sid, reason, recovered = false) {
     await keepCopy(sid, filename, bytes);
     h.status = 'saving'; h.filename = filename; await store.set({ [k]: h });
     try {
-      const id = await chrome.downloads.download({ url: toDataUrl(bytes), filename, conflictAction: 'uniquify', saveAs: false });
+      const id = await quietDownload({ url: toDataUrl(bytes), filename, conflictAction: 'uniquify', saveAs: false });
       h.downloadId = id; await store.set({ [k]: h, [`dl:${id}`]: sid });
     } catch (e) { h.status = 'failed'; h.error = String(e); await store.set({ [k]: h }); return; }
     await remember(meta, questions, filename);
@@ -282,7 +298,7 @@ async function onReview(msg) {
   const meta = { exam: best.exam, platform: best.platform, mock: best.mock, section: best.section, startUtc: new Date().toISOString(), tzOffsetMin: -new Date().getTimezoneOffset(), kind: 'review' };
   const bytes = await encodeReview({ meta, targets: [best.sid], patches });
   const filename = fileName({ ...meta, sid: crypto.randomUUID() });
-  await chrome.downloads.download({ url: toDataUrl(bytes), filename, conflictAction: 'uniquify', saveAs: false });
+  await quietDownload({ url: toDataUrl(bytes), filename, conflictAction: 'uniquify', saveAs: false });
   reviewSeen[hash] = Date.now(); await store.set({ reviewSeen });
   log({ kind: 'review', msg: `${msg.auto ? 'Auto-captured' : 'Captured'} answer key for ${patches.length} question(s) (${best.section || best.mock})` });
   return { ok: true, matched: patches.length, target: best.sid, file: filename };
@@ -316,7 +332,7 @@ async function onDiag(msg) {
   const body = { kind: 'mocktracker-diagnostic', v: 1, at: now.toISOString(), ext: chrome.runtime.getManifest().version, ...msg, type: undefined };
   const json = JSON.stringify(body);
   const filename = `MockTracker/diagnostics/${stamp}_${String(msg.host).replace(/[^A-Za-z0-9.-]+/g, '-').slice(0, 40)}.json`;
-  await chrome.downloads.download({ url: 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(json))), filename, conflictAction: 'uniquify', saveAs: false }).catch(() => {});
+  await quietDownload({ url: 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(json))), filename, conflictAction: 'uniquify', saveAs: false }).catch(() => {});
   log({ level: 'warn', kind: 'diag', msg: `Page outline saved for ${msg.host} (${msg.reason}). Drop the MockTracker folder into the website to report it.` });
   return { ok: true };
 }

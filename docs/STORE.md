@@ -24,6 +24,7 @@ Site-setting fixes do NOT need a release: they go in `extension/adapters.json` a
 **Permission justifications:**
 - Host access (all sites): mock-test providers use many different domains; the recorder only activates on pages that show a question number with answer options.
 - downloads: saves one image per section to your Downloads folder.
+- downloads.ui: hides the download bubble while Mock Tracker saves its own images (switched back on right after).
 - storage / unlimitedStorage: crash-safe journal of the section being recorded and a 30-day safety copy.
 - tabs, scripting: resume recording in already-open tabs after an update; know which tab a section belongs to.
 - alarms: finish abandoned sections and refresh site settings daily.
