@@ -108,11 +108,23 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
 .reprow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.replink{border-color:var(--line);font-size:14px;min-height:36px}
 </style>
 <section class="band" style="padding-top:0"><div class="wrap paper">
-  <div class="reprow"><h2 style="margin-right:auto">Coach's report</h2><button id="reportbtn" class="primary" type="button">Write report for this section</button></div>
+  <div class="reprow"><h2 style="margin-right:auto">Coach's report</h2><button id="copybtn" type="button">Copy prompt</button><button id="reportbtn" class="primary" type="button">Write report for this section</button></div>
   <p id="reportnote" class="muted"></p>
   <div id="report"></div>
   <div class="reprow" style="margin-top:12px"><span class="muted" style="font-size:14px">Earlier reports</span><span id="reports" class="reprow"></span></div>
 </div></section>
+
+<style>
+#aibox summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}#aibox .row{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:8px}
+#aibox label{display:grid;gap:4px;font-size:14px;flex:1 1 240px}#aibox input{min-height:44px;font-size:16px;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px}
+</style>
+<section class="band" style="padding-top:0" id="aibox"><div class="wrap paper"><details>
+  <summary>Claude access when this page runs outside claude.ai</summary>
+  <p class="muted" style="font-size:14px">Topic labels and reports need Claude. On claude.ai this page uses your Claude account. Anywhere else (e.g. GitHub Pages), paste an Anthropic API key from console.anthropic.com. It stays in this browser and is sent only to api.anthropic.com. Or skip this and use "Copy prompt".</p>
+  <div class="row"><label>API key<input id="keyin" type="password" autocomplete="off" placeholder="sk-ant-…"></label><label>Model<input id="modelin" type="text" autocomplete="off"></label>
+  <button id="keysave" type="button" class="primary">Save</button><button id="keyforget" type="button">Forget key</button></div>
+  <p id="keymsg" class="muted" style="font-size:14px" aria-live="polite"></p>
+</details></div></section>
 
 <style>
 .two{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:24px}@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}

@@ -15,7 +15,9 @@ Records everything you do in a CAT / GMAT practice mock and saves it as one imag
 - If a site isn't detected, press **Alt+Shift+M** to start recording manually.
 - Once a week (or after every mock), open the website and drop the whole `MockTracker` folder in. Already-uploaded images are skipped.
 
-Website: https://claude.ai/artifact/AjiYFic6mzQ58P74X1FKD8 (private to you).
+Website (two copies of the same page):
+- **https://chytushar07.github.io/mock-tracke/** — always available, even years later. Drop your folder in; for Claude reports paste an Anthropic API key under "Claude access" (kept in your browser only), or press **Copy prompt** and paste into claude.ai.
+- https://claude.ai/artifact/AjiYFic6mzQ58P74X1FKD8 — uses your Claude account directly and remembers your history (private to you).
 
 Never recorded: real proctored exams (Pearson OnVUE, ProctorU, Examity, Safe Exam Browser, …).
 

@@ -15,6 +15,34 @@ let db = null, uid = null, sample = null, col = null;
 let selected = null, busy = false, stopLabel = false;
 const labelBuckets = new Map(); // bucket -> {fp: [topic, sub, diff]}
 
+// ---------- Claude access: inside claude.ai (sample) or anywhere else with your own API key ----------
+const LS = { key: 'mt-anthropic-key', model: 'mt-model' };
+const lsGet = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+const lsSet = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* storage blocked */ } };
+const apiKey = () => lsGet(LS.key);
+const modelName = () => lsGet(LS.model) || 'claude-sonnet-5-5';
+const aiReady = () => !!sample || !!apiKey();
+async function askClaude(prompt, { json = false, tier = 'default', onText } = {}) {
+  if (sample) return json ? sample.json(prompt, { modelTier: tier }) : (await sample(prompt, { modelTier: tier, onText })).text;
+  const key = apiKey(); if (!key) throw Object.assign(new Error('No Claude access'), { code: 'no_ai' });
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: modelName(), max_tokens: json ? 8000 : 3000, messages: [{ role: 'user', content: prompt }] }),
+  });
+  if (r.status === 429 || r.status === 529) throw Object.assign(new Error('busy'), { code: 'rate_limited' });
+  if (!r.ok) throw new Error(`Claude API ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const text = (await r.json()).content.map((c) => c.text || '').join('');
+  if (json) { const m = text.match(/\[[\s\S]*\]/); return JSON.parse(m ? m[0] : text); }
+  onText?.({ text }); return text;
+}
+
+// ---------- local cache in this browser (used when the page runs outside claude.ai) ----------
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open('mocktracker', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function idbGet(k) { try { const d = await idb(); return await new Promise((res) => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); } catch { return undefined; } }
+async function idbSet(k, v) { try { const d = await idb(); await new Promise((res) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch { /* private mode */ } }
+const saveLocal = () => idbSet('state', clean({ labels: [...H.labels.entries()], reports: H.reports }));
+
 // ---------- storage (claude db, private per person) ----------
 const clean = (o) => JSON.parse(JSON.stringify(o));
 async function withTimeout(p, ms = 10000) { let t; try { return await Promise.race([p, new Promise((_, r) => { t = setTimeout(() => r(new Error('timeout')), ms); })]); } finally { clearTimeout(t); } }
@@ -41,6 +69,7 @@ async function saveLabels(list) {
   const touched = new Set();
   for (const l of list) { const b = l.fp.slice(0, 2); const m = labelBuckets.get(b) || {}; m[l.fp] = [l.topic ?? null, l.subtopic ?? null, l.difficulty ?? null]; labelBuckets.set(b, m); touched.add(b); }
   if (col) for (const b of touched) await col.doc('l_' + b).set({ m: labelBuckets.get(b) });
+  else await saveLocal();
 }
 
 // ---------- upload ----------
@@ -90,7 +119,7 @@ async function ingestFiles(files) {
   bar.hidden = true; busy = false;
   const latest = H.sessions().at(-1); if (latest && dirty.size) selected = latest.meta.sid;
   render();
-  if (sample && H.unlabeled(1).length) labelAll();
+  if (sample && H.unlabeled(1).length) labelAll(); // with a personal API key, labelling waits for the button (it costs credits)
 }
 
 // ---------- Claude: topic labels ----------
@@ -103,7 +132,7 @@ GMAT Focus
 - Verbal: Critical Reasoning (assumption, strengthen, weaken, inference, evaluate, boldface, explain, flaw) | Reading Comprehension (main idea, detail, inference, function, tone)
 - Data Insights: Data Sufficiency | Multi-Source Reasoning | Table Analysis | Graphics Interpretation | Two-Part Analysis`;
 async function labelAll() {
-  if (!sample || busy) return; busy = true; stopLabel = false;
+  if (!aiReady() || busy) return; busy = true; stopLabel = false;
   const box = $('#labelmsg');
   let done = 0;
   try {
@@ -112,7 +141,7 @@ async function labelAll() {
       box.textContent = `Classifying questions by topic… ${done} done, working on ${batch.length} more.`;
       const prompt = `You classify CAT and GMAT practice questions into a fixed taxonomy.\n${TAXONOMY}\nFor each item return {"fp", "topic", "subtopic", "difficulty"} where topic is one name from the list for that exam and section (exactly as written), subtopic a short lowercase phrase or null, difficulty "easy"|"medium"|"hard" judged from the question. Section names may be abbreviated (VARC, DILR, QA, Quant, Verbal, Data Insights). Reply with only a JSON array, same order, no prose.\nItems:\n${JSON.stringify(batch.map((b) => ({ fp: b.fp, exam: b.exam, section: b.section, q: b.stem.slice(0, 600) })))}`;
       let out;
-      try { out = await sample.json(prompt, { modelTier: 'quick' }); }
+      try { out = await askClaude(prompt, { json: true, tier: 'quick' }); }
       catch (e) { if (e?.code === 'not_granted') { sample = null; break; } if (e?.code === 'rate_limited') { box.textContent = 'Claude is busy; topic labelling paused. It resumes next time you upload or press the button.'; break; } throw e; }
       const ok = (Array.isArray(out) ? out : []).filter((x) => x && batch.some((b) => b.fp === x.fp));
       // anything Claude skipped gets "Other" so the queue always moves forward
@@ -125,19 +154,22 @@ async function labelAll() {
 }
 
 // ---------- Claude: report ----------
+function reportPrompt(sid) {
+  const input = H.reportInput(sid);
+  return `You are a sharp, kind CAT/GMAT coach. Below is compact JSON about one practice section ("mock") and the student's whole history (topic rows are [exam|section|topic|subtopic, questions, accuracy, avg seconds, answer changes per question]; patterns: second_guess = changed away from the right answer, rush = wrong and under 30% of median time, sink = over 2.5x median time, lucky = right but very fast).\nWrite a report in plain Markdown (## headings, - bullets, **bold**), under 450 words, with these sections: ## Headline (one sentence: the single most important finding), ## This section (score, pacing, which questions cost the most time for nothing), ## Answer changes, ## Weak topics (cite numbers: accuracy, time, n; compare last 30 days vs before when possible), ## Trend, ## Next 7 days (4-6 concrete drills tied to the weaknesses). Use only numbers present in the data; say when a sample is small (n<8). Then, after a line containing only ===, write a 2-sentence summary for your own memory next time.\nDATA:\n${JSON.stringify(input)}`;
+}
 async function writeReport() {
-  if (!sample || !selected || busy) return; busy = true;
+  if (!aiReady() || !selected || busy) return; busy = true;
   const out = $('#report'); out.textContent = ''; out.append(el('p', 'muted', 'Claude is reading this mock against your whole history…'));
-  const input = H.reportInput(selected);
-  const prompt = `You are a sharp, kind CAT/GMAT coach. Below is compact JSON about one practice section ("mock") and the student's whole history (topic rows are [exam|section|topic|subtopic, questions, accuracy, avg seconds, answer changes per question]; patterns: second_guess = changed away from the right answer, rush = wrong and under 30% of median time, sink = over 2.5x median time, lucky = right but very fast).\nWrite a report in plain Markdown (## headings, - bullets, **bold**), under 450 words, with these sections: ## Headline (one sentence: the single most important finding), ## This section (score, pacing, which questions cost the most time for nothing), ## Answer changes, ## Weak topics (cite numbers: accuracy, time, n; compare last 30 days vs before when possible), ## Trend, ## Next 7 days (4-6 concrete drills tied to the weaknesses). Use only numbers present in the data; say when a sample is small (n<8). Then, after a line containing only ===, write a 2-sentence summary for your own memory next time.\nDATA:\n${JSON.stringify(input)}`;
+  const prompt = reportPrompt(selected);
   try {
-    const res = await sample(prompt, { modelTier: 'complex', onText: ({ text }) => renderMarkdown(out, text.split('\n===')[0]) });
-    const [body, summary] = res.text.split(/\n===\s*\n?/);
+    const text = await askClaude(prompt, { tier: 'complex', onText: ({ text: t }) => renderMarkdown(out, t.split('\n===')[0]) });
+    const [body, summary] = text.split(/\n===\s*\n?/);
     renderMarkdown(out, body);
     H.addReport(selected, body, summary || body.slice(0, 600));
     const rep = { ...H.reports.at(-1), text: body };
-    if (col) await col.doc('r_' + Date.now()).set(clean(rep));
     H.reports[H.reports.length - 1] = rep;
+    if (col) await col.doc('r_' + Date.now()).set(clean(rep)); else await saveLocal();
   } catch (e) {
     out.textContent = e?.code === 'rate_limited' ? 'Claude is busy right now. Try again in a minute.' : e?.code === 'not_granted' ? 'Reports need permission to ask Claude.' : 'The report could not be written: ' + (e?.message || e);
   }
@@ -167,12 +199,14 @@ function render() {
   const changes = all.reduce((s, r) => s + r.metrics.reduce((a, m) => a + (m.changes || 0), 0), 0);
   $('#kpi-changes').textContent = nQ ? (changes / nQ).toFixed(2) : '–';
   const waiting = H.unlabeled(100000).length;
-  $('#labelbtn').hidden = !sample || waiting === 0;
+  $('#labelbtn').hidden = !aiReady() || waiting === 0;
   $('#labelbtn').textContent = `Classify ${waiting.toLocaleString()} question(s) by topic`;
   if (!selected && all.length) selected = all.at(-1).meta.sid;
   renderSessionPicker(all); renderSheet(); renderTopics(agg); renderPatterns(agg); renderTrend(agg); renderReports();
-  $('#reportbtn').disabled = !sample || !selected;
-  $('#reportnote').textContent = sample ? '' : 'Reports appear once this page may ask Claude (open it on claude.ai).';
+  $('#reportbtn').disabled = !aiReady() || !selected;
+  $('#copybtn').disabled = !selected;
+  $('#reportnote').textContent = aiReady() ? '' : 'To write the report here, add your Anthropic API key under "Claude access" below. Or press "Copy prompt" and paste it into a chat on claude.ai.';
+  $('#aibox').hidden = !!sample;
 }
 function renderSessionPicker(all) {
   const s = $('#pick'); s.textContent = '';
@@ -273,10 +307,24 @@ function renderReports() {
   $('#pick').addEventListener('change', (e) => { selected = e.target.value; renderSheet(); $('#report').textContent = ''; });
   $('#reportbtn').addEventListener('click', writeReport);
   $('#labelbtn').addEventListener('click', labelAll);
+  $('#copybtn').addEventListener('click', async () => {
+    if (!selected) return;
+    const p = reportPrompt(selected);
+    try { await navigator.clipboard.writeText(p); $('#reportnote').textContent = `Prompt copied (${Math.round(p.length / 1024)} KB). Paste it into a new chat on claude.ai.`; }
+    catch { const t = $('#report'); t.textContent = ''; const ta = el('textarea'); ta.value = p; ta.rows = 10; ta.style.width = '100%'; t.append(el('p', 'muted', 'Copy this text and paste it into a chat on claude.ai:'), ta); ta.select(); }
+  });
+  $('#keyin').value = apiKey(); $('#modelin').value = modelName();
+  $('#keysave').addEventListener('click', () => { lsSet(LS.key, $('#keyin').value.trim()); lsSet(LS.model, $('#modelin').value.trim()); $('#keymsg').textContent = apiKey() ? 'Saved in this browser only.' : 'Removed.'; render(); });
+  $('#keyforget').addEventListener('click', () => { lsSet(LS.key, ''); $('#keyin').value = ''; $('#keymsg').textContent = 'Key removed from this browser.'; render(); });
   render();
   (async () => {
     const use = window.claude?.use;
-    if (!use) { $('#storemsg').textContent = 'History is kept only while this tab is open (open the page on claude.ai to keep it).'; return; }
+    if (!use) {
+      const st = await idbGet('state');
+      if (st) { H.setLabels((st.labels || []).map(([fp, l]) => ({ fp, ...l }))); H.reports = st.reports || []; }
+      $('#storemsg').textContent = 'Running outside claude.ai: drop your whole MockTracker folder each visit (your images are the record). Topic labels and reports are remembered in this browser.';
+      render(); return;
+    }
     const [d, u, s] = await Promise.all([use('db'), use('user'), use('sample')]);
     sample = s;
     if (d && u) {

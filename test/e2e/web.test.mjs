@@ -38,6 +38,22 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   await page.setViewportSize({ width: 380, height: 800 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
   await page.screenshot({ path: path.join(os.tmpdir(), 'mt-web-phone.png') });
+  // API-key mode (GitHub Pages): mock api.anthropic.com
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const calls = [];
+  await page.route('https://api.anthropic.com/v1/messages', async (route) => {
+    const body = JSON.parse(route.request().postData()); calls.push(body);
+    const isLabel = body.messages[0].content.startsWith('You classify');
+    const text = isLabel ? '[]' : '## Headline\nYou lose most marks on **Data Sufficiency**.\n- Drill 1\n===\nSummary for memory.';
+    await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ content: [{ type: 'text', text }] }) });
+  });
+  await page.click('#aibox summary'); await page.fill('#keyin', 'sk-ant-test'); await page.click('#keysave');
+  assert.equal(await page.isDisabled('#reportbtn'), false);
+  await page.click('#reportbtn');
+  await page.waitForFunction(() => /Headline/.test(document.querySelector('#report').textContent), null, { timeout: 10000 });
+  assert.equal(calls[0].model, 'claude-sonnet-5-5');
+  assert.ok(JSON.stringify(calls[0]).length < 150000, 'report prompt stays small');
+  assert.equal(await page.locator('#reports .replink').count(), 1);
   await browser.close(); srv.close();
   assert.equal(overflow, false, 'no horizontal scroll on a phone');
   assert.deepEqual(errors.filter((e) => !/favicon|status of 404/.test(e)), []); // favicon.ico 404 from the test server only
