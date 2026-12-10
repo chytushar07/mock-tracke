@@ -1,0 +1,18 @@
+# CI: runs the test suites and checks that the codec copies in extension/ and web/ match codec/.
+# The website itself is served by GitHub Pages straight from the main branch (root index.html -> web/).
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node --test 'test/unit/*.test.mjs' 'test/independent/*.test.mjs'
+      - name: Codec copies are in sync
+        run: node scripts/sync-codec.mjs && git diff --exit-code -- extension/codec web/codec
