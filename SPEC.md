@@ -1,0 +1,88 @@
+# Mock Tracker — Specification (v1)
+
+Goal: record everything a student does in a CAT/GMAT practice mock, store it **losslessly inside one PNG per section**, and let a website turn thousands of those PNGs into Claude-written analysis (topics, trends, error patterns).
+
+Out of scope by design: defeating OS screen-capture blocking/DRM; running during a real proctored exam.
+
+## 1. Components
+| Part | Path | Runs on |
+|---|---|---|
+| Codec (PNG read/write, binary encoding) | `codec/mtpng.js` | browser + Node 18+ (ES module, no deps) |
+| Metrics (derived per-question stats, auto error patterns) | `codec/metrics.js` | browser + Node |
+| Browser extension (Chrome/Edge, MV3) | `extension/` | user's Windows PC |
+| Analysis website | `web/index.html` | Claude artifact page (uses `db` + `sample`) |
+| Fake mock site + tests | `test/` | CI / this workspace |
+
+## 2. The PNG ("MTPNG v1")
+A normal, valid PNG (opens in any viewer) whose pixels show a summary card, plus private ancillary chunks placed before `IEND`:
+
+| Chunk | Count | Content |
+|---|---|---|
+| `mkSn` | exactly 1 | Session payload: `magic "MKT1"`, `u8 version`, `32-byte SHA-256 of raw body`, then deflate(raw body) |
+| `mkLb` | 0..n | Label patch, append-only. deflate(JSON `{seq, at, by, sid, patches:[{q, set:{...}}]}`); later `seq` wins per field |
+| `mkRv` | 0..1 | Marks a *review image*: holds patches for other sessions (`targets:[sid...]`) and no `mkSn` |
+
+Chunk names follow PNG rules: ancillary, private, safe-to-copy — viewers and editors keep or ignore them, never fail.
+
+### Raw body = sections, each `varint length + bytes`
+1. **meta** (UTF-8 JSON): `{v:1, sid (UUIDv4), exam:"CAT"|"GMAT"|"OTHER", platform (host), mock, section, startUtc (ISO), tzOffsetMin, durationMs, deviceId, ext (version), adapter, recovered (bool), strings:[...]}`
+2. **questions** (UTF-8 JSON array): `{i, label, fp, stem, options[], type:"mcq"|"tita", final (option index | string | null), correct (bool|null), answer (correct key|null), solution, images:[{mime, b64}], topic, subtopic, difficulty, platformTimeMs}`
+3. **events** (binary): repeated `u8 type, varint dtMs (since previous event), varint q, varint arg`
+4. **cursor** (binary): repeated `varint dtMs, zigzag-varint dx, zigzag-varint dy`; coordinates are viewport-normalised 0..10000, first sample delta from (0,0)
+
+Event types: 1 Q_ENTER, 2 Q_LEAVE, 3 SELECT(arg=option), 4 CLEAR, 5 TEXT(arg=strings index), 6 MARK, 7 UNMARK, 8 FOCUS_LOST, 9 FOCUS_GAIN, 10 IDLE_START, 11 IDLE_END, 12 HOVER_OPT(arg=option, hover ≥300 ms), 13 SCROLL(arg=0..100 %), 14 SUBMIT, 15 PAUSE(arg=sleep gap seconds), 16 CALC(arg 1 open/0 close).
+
+### Pixel layer (fallbacks)
+- Top: human/Claude-vision readable summary card (score, pacing bars per question, changes marked).
+- Bottom strip: the **core** (meta + per-question summary: label, final, correct, time, changes) written as raw bytes in RGB pixels, prefixed `MKP1 + u32 length + u32 CRC32`. Survives metadata stripping by lossless tools. JPEG-recompression is **not** survivable; the card is the last fallback.
+
+### File naming (never collides, sorts by time)
+`MockTracker/YYYY/MM/YYYY-MM-DD_HHMMSS_<EXAM>_<platform>_<mock>_<section>_<sid first 8>.png`
+Allowed chars `[A-Za-z0-9._-]`; parts truncated to 24 chars. Downloads use `conflictAction: "uniquify"`. **Identity is the `sid` inside, never the file name.**
+
+### Guarantees
+- After encoding, the bytes are decoded again and the SHA-256 + question count compared before the file is saved; on mismatch the encoder retries once from the journal, then saves with `meta.verifyFailed=true`.
+- Decoder rejects: bad PNG signature, bad chunk CRC, hash mismatch, unknown major version → typed error, never a crash. It falls back to pixel core, then reports `level: "full"|"core"|"none"`.
+
+## 3. Extension behaviour
+- Detects a mock page (adapter config by host, else generic heuristics: question-number text + option group). Starts recording automatically; popup/`Alt+Shift+M` toggles manually.
+- **Never records** on proctoring hosts/UA (Pearson OnVUE, ProctorU, Examity, Safe Exam Browser, Honorlock, Proctorio); shows "Exam guard: off".
+- Every event goes to the service worker and to a journal in `chrome.storage.local` (flushed ≤2 s). A session ends on section change, submit, tab close, stop, or 15 min of inactivity. Unfinished journals found on startup are finalised with `recovered:true`.
+- Time: durations from `performance.now()`; gaps > 60 s with the page hidden or the machine asleep become a PAUSE and are excluded from question time.
+- Captures question stem, options and figures from the page DOM (figures ≤ 200 KB each, downscaled to WebP).
+- "Capture review page" (popup) builds a review image (`mkRv`) with correct answers, solutions and platform times, keyed to the earlier session(s) of the same mock.
+
+## 4. Metrics (codec/metrics.js) — per question
+`timeMs` (sum of enter→leave, minus pauses), `readMs` (first enter → first SELECT/TEXT), `visits`, `changes`, `trail` (ordered answers), `hoverOpts`, `focusLostMs`, `idleMs`, `marked`. Auto patterns:
+- `second_guess`: trail contained the correct answer, final is wrong
+- `rush`: wrong and `timeMs` < 30 % of the section median
+- `sink`: `timeMs` > 2.5 × section median
+- `lucky`: correct, `timeMs` < 25 % of median, `readMs` < 15 s
+- `unattempted`: no final answer
+
+## 5. Website
+- Upload any number of PNGs (files or a whole folder). Decoded in the browser, batches of 25, progress shown. Duplicates (same `sid`) skipped; review images applied as patches.
+- Stores per user (private): one compact doc per session (meta, per-question metrics, stem ≤ 600 chars, no cursor, no images) and one label doc per question fingerprint.
+- Topic labelling: unlabelled questions sent to Claude 40 at a time; labels cached by fingerprint, never re-asked.
+- Report: latest mock in full + history aggregates (per topic/pattern, last 30 days vs before) + last 5 report summaries → Claude → report saved. Input stays under ~25k tokens however big the history.
+- The PNGs on the PC remain the master copy; the site can be rebuilt from them at any time.
+
+## 6. Module API (contract for tests)
+All functions are ES-module exports; all byte values are `Uint8Array`; all async functions return Promises.
+
+`codec/mtpng.js`
+- `encodeSession(session) -> bytes` — `session = {meta, questions, events:[{t, type, q, arg}], cursor:[{t, x, y}]}` where `t` is absolute ms since section start (monotonic), `x,y` 0..10000. Encodes, renders the card + pixel core, verifies by decoding. Missing `meta.sid` → one is generated.
+- `decode(bytes) -> {level:"full"|"core"|"none", kind:"session"|"review", meta, questions, events, cursor, labels:[patch...], review, errors:[{code,message}]}`. Never throws. Labels already applied to `questions`. Error codes: `NOT_PNG`, `BAD_CRC`, `HASH_MISMATCH`, `BAD_VERSION`, `NO_PAYLOAD`, `BAD_CORE`.
+- `addLabels(bytes, {by, patches:[{q, set}]}) -> bytes` — appends an `mkLb` with the next `seq`; leaves `mkSn` byte-identical.
+- `encodeReview({meta, targets:[sid], patches:[{q, set}]}) -> bytes`
+- `fileName(meta) -> string` (relative path incl. `MockTracker/YYYY/MM/`)
+- `stripPrivateChunks(bytes) -> bytes` (test helper: what a metadata-stripping tool does)
+- `EV` — event type constants (names as in §2)
+
+`codec/metrics.js`
+- `computeMetrics(decoded) -> [{i, label, timeMs, readMs, visits, changes, trail, hoverOpts, focusLostMs, idleMs, marked, final, correct, patterns:[...]}]`
+
+`codec/history.js` (pure logic used by the website)
+- `new History()`; `.ingest(decoded) -> "added"|"duplicate"|"patched"|"rejected"`; `.sessions()`; `.unlabeled(limit) -> [{fp, exam, section, stem}]`; `.setLabels([{fp, topic, subtopic, difficulty}])`
+- `.aggregates() -> {byTopic, byPattern, byExamSection, trend}`; `.reportInput(sid) -> object` (JSON size ≤ 100 KB for any history size)
+- `.toJSON()` / `History.fromJSON()` for storage
