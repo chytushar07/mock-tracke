@@ -126,6 +126,17 @@
       const m = v.match(/"([A-E])"/) || v.match(/\b([A-E])\b/);
       if (m) { f.answer = m[1]; f.answerSource = 'official'; }
     }
+    if (AD.solutions) { // explanation text from the replies under the question (quoted question removed)
+      const S2 = AD.solutions, parts = [];
+      for (const post of qa(S2.post).slice(0, 12)) {
+        const body = q1(S2.body || '*', post); if (!body) continue;
+        const c = body.cloneNode(true); if (S2.strip) c.querySelectorAll(S2.strip).forEach((e) => e.remove());
+        const t = (c.innerText || c.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+        if (t.length < 40 || (S2.skip && new RegExp(S2.skip, 'i').test(t))) continue;
+        parts.push(t.slice(0, 3000)); if (parts.length >= (S2.max || 4)) break;
+      }
+      if (parts.length) f.solution = parts.join('\n\n— — —\n\n').slice(0, 12000);
+    }
     if (AD.previous) { const p = txt(q1(AD.previous)).match(/^(Correct|Incorrect|Wrong)[^.]*?last time/i); if (p) f.previous = /^correct/i.test(p[1]) ? 'right' : 'wrong'; }
     const body = f.answer ? '' : txt(document.body).slice(0, 200000);
     for (const src of AD.answerRegex || []) {
@@ -249,7 +260,7 @@
   function applyFacts(st, i) {
     const f = st.facts; if (!f || !S) return;
     const q = S.qs.get(i) || {}; const set = {};
-    for (const k of ['topic', 'subtopic', 'difficulty', 'tags', 'level', 'previous']) if (f[k] != null && JSON.stringify(q[k]) !== JSON.stringify(f[k])) set[k] = f[k];
+    for (const k of ['topic', 'subtopic', 'difficulty', 'tags', 'level', 'previous', 'solution']) if (f[k] != null && JSON.stringify(q[k]) !== JSON.stringify(f[k])) set[k] = f[k];
     if (f.answer && q.answer == null) { set.answer = st.opt.els.length ? 'ABCDE'.indexOf(f.answer) : f.answer; set.answerSource = f.answerSource; }
     if (Object.keys(set).length) upsertQ(i, set);
   }

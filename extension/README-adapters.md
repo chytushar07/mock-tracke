@@ -25,6 +25,7 @@
 | `answerAttr` | `{sel, attr}`: attribute holding the official answer, e.g. GMAT Club `.gc-q-item[data-official]` |
 | `previous` | element saying "Correct/Wrong last time" (the site's own history) |
 | `mockName` | fixed session name, e.g. "GMAT Club practice" |
+| `solutions` | `{post, body, strip, skip, max}`: reply posts whose text (quotes removed) is saved as the explanation |
 | `review` | solutions page: `item` (one per question), `label`, `correct`, `yours`, `time`, `solution` |
 
 Rules: keep JSON valid (CI parses it), test with a page outline from `diagnostics/` as a fixture, and never remove a site from `softGuard`/`extraHardGuard` without the owner's say-so.

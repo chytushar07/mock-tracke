@@ -186,7 +186,8 @@ test('GMAT Club style: question per page, facts from text, one session, question
   assert.equal(q1.topic, 'Critical Reasoning'); assert.equal(q1.subtopic, 'Assumption'); assert.equal(q1.difficulty, 'hard');
   assert.equal(q1.answer, 3); assert.equal(q1.answerSource, 'official'); assert.equal(q1.final, 1);
   assert.equal(s.questions[1].final, 3); assert.equal(s.questions[1].prefilled, 2, 'restored old answer is remembered, not counted');
-  assert.match(q1.stem, /^Editorialist: Some people argue/); assert.equal(q1.previous, 'right'); assert.equal(s.meta.mock, 'GMAT Club practice');
+  assert.match(q1.stem, /^Editorialist: Some people argue/);
+  assert.match(q1.solution || '', /Option D removes the other entity/, 'explanation text saved'); assert.ok(!/quoted again|VerbalBot/.test(q1.solution), 'quotes and bot posts left out'); assert.equal(q1.previous, 'right'); assert.equal(s.meta.mock, 'GMAT Club practice');
   assert.ok(!s.events.some((e) => e.type === EV.SELECT && e.q === s.questions[1].i && e.arg === 2), 'no SELECT for the pre-filled answer');
   assert.equal(qs.length, 2, 'one image per question');
   for (const q of qs) assert.equal(q.qdata.meta.sid, s.meta.sid);

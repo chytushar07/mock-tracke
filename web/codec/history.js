@@ -33,7 +33,7 @@ export class History {
       stem: typeof q.stem === 'string' ? q.stem.slice(0, STEM_MAX) : null,
       options: Array.isArray(q.options) ? q.options.map((o) => String(o).slice(0, 120)) : null,
       final: q.final ?? null, correct: q.correct ?? null, _givenCorrect: q.correct ?? null, answer: q.answer ?? null,
-      solution: typeof q.solution === 'string' ? q.solution.slice(0, 400) : null,
+      solution: typeof q.solution === 'string' ? q.solution.slice(0, 3000) : null,
       // questions of one RC passage / DILR set share a setKey so they get labelled together
       setKey: typeof q.passage === 'string' && q.passage.length > 200 ? fnv(q.passage.slice(0, 400)) : null,
       passage: typeof q.passage === 'string' ? q.passage.slice(0, 300) : null,
