@@ -28,6 +28,13 @@ Website: **https://chytushar07.github.io/mock-tracke/**
 2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked**, and pick the **`extension`** folder.
 3. Pin **Mock Tracker** to the toolbar.
 4. In the browser's download settings, turn **"Ask where to save each file"** off.
+5. **Turn on auto-update (Windows):** open the `extension\updater` folder and double-click **`install.cmd`**. It ends with "Mock Tracker auto-update is on".
+
+## Updates
+After step 5 updates install themselves: every 5 minutes a hidden task checks for a new release and copies it into your `extension` folder, and the extension reloads itself, never during a mock. Nothing to click. The popup shows the version.
+- Check it's working: `%LOCALAPPDATA%\MockTracker\updater.log` lists each update.
+- Turn it off: double-click `extension\updater\uninstall.cmd`.
+- Without auto-update: download the new ZIP, replace the `extension` folder, and click ↻ on Mock Tracker in `chrome://extensions`.
 
 ## Use
 1. **Take a mock as usual.** While Mock Tracker is on (▶ Start), recording starts by itself when a question appears, and a small label in the bottom-left corner shows it. Press **⏸ Pause** (in the toolbar popup or on that label) to stop: it saves what you did and records nothing until you press Start again.
