@@ -118,6 +118,55 @@ async function filesFromDrop(dt) {
   if (entries.length) { for (const e of entries) await walk(e); return out; }
   return [...dt.files];
 }
+// ---------- files on this laptop / pictures fetched only when seen ----------
+async function localPaths() { // names only (fast), and only if the folder may be read without asking
+  const out = new Set();
+  try {
+    const dir = await idbGet('dir'); if (!dir || (await dir.queryPermission({ mode: 'read' })) !== 'granted') return out;
+    const walk = async (d, pre) => { for await (const [n, h] of d.entries()) { if (n.startsWith('_to_delete')) continue; if (h.kind === 'directory') await walk(h, pre + n + '/'); else out.add(pre + n); } };
+    await walk(dir, '');
+  } catch { /* no folder here */ }
+  return out;
+}
+const lazyPics = new Map(); // qid -> Drive entry of a question picture not downloaded yet
+const lazyQueue = new Set(); let lazyTimer = null;
+const cleanLabel = (s) => String(s ?? '').replace(/[^A-Za-z0-9.-]+/g, '-').replace(/-+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 6) || 'na';
+function noteLazyPictures(entries) {
+  if (!entries.length) return;
+  const bySid8 = new Map();
+  for (const { rec, q } of H.rows()) { const k = String(rec.meta.sid).replace(/-/g, '').slice(0, 8); if (!bySid8.has(k)) bySid8.set(k, []); bySid8.get(k).push({ rec, q }); }
+  for (const e of entries) {
+    const m = e.path.match(/_([A-Za-z0-9]{1,8})\/Q([^/]+?)( \(\d+\))?\.png$/); if (!m) continue;
+    const hit = (bySid8.get(m[1]) || []).find(({ q }) => cleanLabel(q.label) === m[2]);
+    if (hit) { const qid = `${hit.rec.meta.sid}:${hit.q.i}`; if (!qImages.has(qid)) lazyPics.set(qid, e); }
+  }
+  render();
+}
+function wantPicture(qid) {
+  if (!store || !lazyPics.has(qid) || qImages.has(qid)) return;
+  lazyQueue.add(qid); clearTimeout(lazyTimer); lazyTimer = setTimeout(flushPictures, 250);
+}
+async function flushPictures() {
+  const qids = [...lazyQueue].slice(0, 20); qids.forEach((q) => lazyQueue.delete(q));
+  try {
+    const got = await store.fetch(qids.map((q) => lazyPics.get(q)).filter(Boolean));
+    for (const qid of qids) {
+      const e = lazyPics.get(qid); const f = e && got.get(e.path); if (!f) continue;
+      const d = await decode(new Uint8Array(await f.arrayBuffer()));
+      if (d?.kind !== 'question') continue;
+      qImages.set(qid, { url: URL.createObjectURL(f), data: d.qdata }); lazyPics.delete(qid);
+      for (const im of document.querySelectorAll('img[data-lazy]')) if (im.dataset.lazy === qid) { im.src = qImages.get(qid).url; delete im.dataset.lazy; im.classList.remove('waiting'); }
+    }
+  } catch { /* stays grey; tried again when seen again */ }
+  if (lazyQueue.size) lazyTimer = setTimeout(flushPictures, 250);
+}
+const lazyObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { lazyObserver.unobserve(e.target); wantPicture(e.target.dataset.lazy); } }, { rootMargin: '600px' }) : null;
+function lazyImg(qid, cls, alt) {
+  const im = el('img', ((cls || '') + ' waiting').trim()); im.alt = alt; im.dataset.lazy = qid;
+  if (lazyObserver) lazyObserver.observe(im); else wantPicture(qid);
+  return im;
+}
+
 async function ingestFiles(files) {
   while (busy) await new Promise((r) => setTimeout(r, 200)); // Drive load and folder sync can arrive together: queue, never drop
   busy = true;
@@ -540,7 +589,8 @@ function renderReports() {
       const local = await idbGet('state');
       let cfg = {}; try { cfg = await import('./drive-config.js'); } catch { /* no config on this copy */ }
       if (!cfg.UPLOAD_URL) { applyState(local); $('#storemsg').textContent = 'Drop your whole MockTracker folder each visit (your images are the record). Topic labels and reports are remembered in this browser.'; render(); return; }
-      // Drive is the record: everything comes from there; this browser only keeps a temporary copy
+      // Drive is the record. Files come from this laptop's folder when it has them, else from this browser's copy,
+      // else from Drive: sections (all the data) now, question pictures only when they come on screen.
       const { createDriveStore } = await import('./drivestore.js');
       store = createDriveStore({ url: cfg.UPLOAD_URL, profile: PROFILE, code: currentCode() });
       $('#storemsg').textContent = `Loading ${PROFILE}'s history from Google Drive…`;
@@ -548,9 +598,23 @@ function renderReports() {
         const ds = await store.getState();
         applyState(ds); applyState(local, true);
         if (local || ds) await saveLocal();
-        const r = await store.loadFiles((d, n) => { $('#storemsg').textContent = `Loading ${PROFILE}'s history from Google Drive… ${d}/${n} new files`; });
-        if (r.files.length) await ingestFiles(r.files);
-        $('#storemsg').textContent = `${PROFILE}'s history comes from Google Drive: ${r.files.length} file(s), ${r.fromDrive} downloaded now${r.fromCache ? `, ${r.fromCache} kept from your last visit` : ''}. New recordings appear after your folder syncs.`;
+        const { files } = await store.list();
+        const wanted = files.filter((f) => /\.(png|json)$/i.test(f.path) && !/-answer\.(png|jpg)$/i.test(f.path));
+        const onLaptop = await localPaths(); // the folder sync reads these itself
+        const rest = wanted.filter((f) => !onLaptop.has(f.path));
+        const kept = await store.fromCache(rest);
+        const missing = rest.filter((f) => !kept.has(f.path));
+        const isPicture = (f) => /\/Q[^/]+\.png$/.test(f.path);
+        const now = await store.fetch(missing.filter((f) => !isPicture(f)), (d, n) => { $('#storemsg').textContent = `Loading ${PROFILE}'s history from Google Drive… ${d}/${n}`; });
+        const got = [...kept.values(), ...now.values()];
+        if (got.length) await ingestFiles(got);
+        noteLazyPictures(missing.filter(isPicture));
+        const parts = [`${wanted.length} file(s) in Drive`];
+        if (onLaptop.size) parts.push(`${wanted.filter((f) => onLaptop.has(f.path)).length} read from this laptop`);
+        if (kept.size) parts.push(`${kept.size} kept from your last visit`);
+        parts.push(`${now.size} downloaded now`);
+        if (lazyPics.size) parts.push(`${lazyPics.size} picture(s) load as you scroll`);
+        $('#storemsg').textContent = `${PROFILE}'s history comes from Google Drive: ${parts.join(', ')}.`;
       } catch (e) { applyState(local, true); $('#storemsg').textContent = `Google Drive could not be reached (${e.message}). Showing what this browser kept; try reloading.`; }
       render(); return;
     }
@@ -573,7 +637,7 @@ function bankRows() {
   for (const { rec, q, m, topic, subtopic, difficulty, disputed } of H.rows()) {
     const qid = `${rec.meta.sid}:${q.i}`; seen.add(qid);
     const status = m.final == null || m.final === '' ? 'skipped' : disputed ? 'disputed' : m.correct === true ? 'right' : m.correct === false ? 'wrong' : 'pending';
-    out.push({ qid, rec, q, m, topic, subtopic, difficulty, status, exam: rec.meta.exam || 'OTHER', section: rec.meta.section || '', date: rec.meta.startUtc, img: qImages.get(qid)?.url || null });
+    out.push({ qid, rec, q, m, topic, subtopic, difficulty, status, exam: rec.meta.exam || 'OTHER', section: rec.meta.section || '', date: rec.meta.startUtc, img: qImages.get(qid)?.url || null, lazy: lazyPics.has(qid) ? qid : null });
   }
   // question images whose section image was not uploaded still belong in the bank
   for (const [qid, { url, data }] of qImages) {
@@ -605,7 +669,8 @@ function groupQuestions(rows) {
     const answered = att.filter((a) => a.status !== 'skipped');
     const best = answered.length ? answered[answered.length - 1] : last; // latest real attempt decides the result
     const img = [...att].reverse().find((a) => a.img)?.img || null;
-    return { ...best, attempts: att, img, totalMs: att.reduce((s2, a) => s2 + (a.m.timeMs || 0), 0) };
+    const lazy = img ? null : [...att].reverse().find((a) => a.lazy)?.lazy || null;
+    return { ...best, attempts: att, img, lazy, totalMs: att.reduce((s2, a) => s2 + (a.m.timeMs || 0), 0) };
   });
 }
 function renderBank() {
@@ -635,7 +700,7 @@ function renderBank() {
   const box = $('#bank'); box.textContent = '';
   for (const r of list.slice(bankState.page * PAGE, (bankState.page + 1) * PAGE)) {
     const card = el('button', 'qcard ' + r.status); card.type = 'button';
-    if (r.img) { const im = el('img'); im.src = r.img; im.alt = ''; im.loading = 'lazy'; card.append(im); } else card.append(el('div', 'noimg', 'No screenshot (recorded before v0.3)'));
+    if (r.img) { const im = el('img'); im.src = r.img; im.alt = ''; im.loading = 'lazy'; card.append(im); } else if (r.lazy) card.append(lazyImg(r.lazy, '', '')); else card.append(el('div', 'noimg', 'No screenshot (recorded before v0.3)'));
     const meta = el('div', 'qmeta');
     meta.append(el('span', 'pill ' + r.status, STATUS[r.status]), el('b', null, `${r.exam} ${r.section} · Q${r.q.label ?? r.q.i + 1}`));
     meta.append(el('span', 'muted', [r.topic, r.subtopic, r.difficulty].filter(Boolean).join(' · ') || 'No topic yet'));
@@ -653,6 +718,7 @@ function openQuestion(r) {
   body.append(el('h3', null, `${r.exam} ${r.section} · Q${r.q.label ?? r.q.i + 1} · ${STATUS[r.status]}`));
   body.append(el('p', 'muted', [r.topic, r.subtopic, r.difficulty, r.rec.meta?.mock, r.date ? new Date(r.date).toLocaleString() : ''].filter(Boolean).join(' · ')));
   if (r.img) { const im = el('img', 'shot'); im.src = r.img; im.alt = 'Screenshot of the question as you saw it'; body.append(im); }
+  else if (r.lazy) body.append(lazyImg(r.lazy, 'shot', 'Screenshot of the question as you saw it'));
   const facts = [['Your answer', ansText(r.m.final)], ['Correct answer', ansText(r.m.answer ?? r.q.answer)], ['Answer path', (r.m.trail || []).map(ansText).join(' → ') || '—'], ['Time', mmss(r.m.timeMs)], ['Reading before first answer', r.m.readMs == null ? '—' : mmss(r.m.readMs)], ['Visits', r.m.visits ?? '—']];
   const dl = el('dl'); for (const [k, v] of facts) dl.append(el('dt', null, k), el('dd', null, v)); body.append(dl);
   if ((r.m.patterns || []).length) body.append(el('p', 'tags', r.m.patterns.map((p) => PATTERN[p] || p).join(' · ')));

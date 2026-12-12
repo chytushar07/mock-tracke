@@ -24,26 +24,30 @@ export function createDriveStore({ url, profile, code }) {
     return j;
   }
   return {
-    /** Every recording of this person in Drive, as File objects for the dashboard. */
-    async loadFiles(onProgress = () => {}) {
-      const { files, folderUrl } = await post({ action: 'list' });
-      const wanted = files.filter((f) => /\.(png|json)$/i.test(f.path) && !/-answer\.png$/i.test(f.path));
-      const cached = await cacheGetAll(prefix);
-      const out = [], need = [];
-      for (const f of wanted) { const c = cached.get(f.path); if (c && c.sha256 === f.sha256) out.push(asFile(f.path, c.bytes)); else need.push(f); }
-      const stale = [...cached.keys()].filter((p) => !wanted.some((f) => f.path === p)).map((p) => prefix + p);
-      let done = 0;
-      for (let i = 0; i < need.length;) { // batches of about 8 MB
+    /** What Drive holds for this person: [{path, sha256, size}] (no file contents). */
+    async list() { const j = await post({ action: 'list' }); return { files: j.files || [], folderUrl: j.folderUrl }; },
+    /** Files this browser kept from earlier visits (same content as in Drive). */
+    async fromCache(entries) {
+      const cached = await cacheGetAll(prefix), out = new Map();
+      for (const f of entries) { const c = cached.get(f.path); if (c && c.sha256 === f.sha256) out.set(f.path, asFile(f.path, c.bytes)); }
+      const keep = new Set(entries.map((f) => f.path));
+      const stale = [...cached.keys()].filter((p) => !keep.has(p)).map((p) => prefix + p);
+      if (stale.length) await cacheDel(stale);
+      return out;
+    },
+    /** Downloads files from Drive (batches of ~8 MB) and keeps a copy in this browser. */
+    async fetch(entries, onProgress = () => {}) {
+      const out = new Map(); let done = 0;
+      for (let i = 0; i < entries.length;) {
         const batch = []; let size = 0;
-        while (i < need.length && (batch.length === 0 || size + (need[i].size || 0) < 8e6)) { size += need[i].size || 0; batch.push(need[i++].path); }
+        while (i < entries.length && (batch.length === 0 || size + (entries[i].size || 0) < 8e6)) { size += entries[i].size || 0; batch.push(entries[i++].path); }
         const j = await post({ action: 'get', paths: batch });
         const put = [];
-        for (const g of j.files || []) { const bytes = fromB64(g.data); out.push(asFile(g.path, bytes)); put.push([prefix + g.path, { sha256: g.sha256, bytes }]); }
-        for (const p of j.gone || []) stale.push(prefix + p);
-        await cachePut(put); done += batch.length; onProgress(done, need.length);
+        for (const g of j.files || []) { const bytes = fromB64(g.data); out.set(g.path, asFile(g.path, bytes)); put.push([prefix + g.path, { sha256: g.sha256, bytes }]); }
+        if (j.gone?.length) await cacheDel(j.gone.map((p) => prefix + p));
+        await cachePut(put); done += batch.length; onProgress(done, entries.length);
       }
-      if (stale.length) await cacheDel(stale);
-      return { files: out, fromDrive: need.length, fromCache: out.length - need.length, folderUrl };
+      return out;
     },
     async getState() { return (await post({ action: 'getState' })).state; },
     async putState(state) { await post({ action: 'putState', state }); },
