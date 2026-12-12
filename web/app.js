@@ -515,25 +515,40 @@ function renderTiming() {
     d.append(ul); box.append(d);
   }
 }
-function renderTopics(agg) {
+const topicState = { q: '', sec: '', why: '', few: false, sort: 'priority', dir: -1 };
+let lastAgg = null;
+function renderTopics(agg = lastAgg) {
+  if (!agg) return; lastAgg = agg;
   const tb = $('#topics tbody'); tb.textContent = '';
   const oneExam = new Set(Object.keys(agg.byTopic).map((k) => k.split('|')[0])).size <= 1; // one exam: show just the section
-  const rows = Object.entries(agg.byTopic).map(([k, v]) => ({ k: k.split('|'), ...v })).filter((r) => r.n >= 1)
-    .sort((a, b) => (b.priority - a.priority) || (b.n - a.n)).slice(0, 40);
-  const maxP = Math.max(1, ...rows.map((r) => r.priority));
   const why = causes([...H.rows()].map(({ rec, m, topic, subtopic }) => ({ key: `${rec.meta.exam || 'OTHER'}|${rec.meta.section || 'na'}|${topic || 'Unlabeled'}${subtopic ? '|' + subtopic : ''}`, m })));
-  for (const r of rows) {
+  const secName = (k) => `${oneExam ? '' : k[0] + ' '}${k[1] === 'na' ? 'Other' : k[1]}`;
+  const all = Object.entries(agg.byTopic).map(([k, v]) => { const kk = k.split('|'); const c = why[k] || { wrong: 0, concept: 0, time: 0, careless: 0 }; return { k: kk, sec: secName(kk), topic: kk.slice(2).join(' · '), c, wrong: c.wrong, ...v }; }).filter((r) => r.n >= 1);
+  // section filter options, kept when the data changes
+  const secSel = $('#t-sec'); const secs = [...new Set(all.map((r) => r.sec))].sort();
+  if (secSel.dataset.opts !== secs.join('|')) { secSel.textContent = ''; secSel.append(new Option('All sections', '')); for (const x of secs) secSel.append(new Option(x, x)); secSel.dataset.opts = secs.join('|'); }
+  secSel.value = secs.includes(topicState.sec) ? topicState.sec : '';
+  const q = topicState.q.trim().toLowerCase();
+  const main = (c) => (c.wrong ? ['concept', 'time', 'careless'].reduce((a, k) => (c[k] > c[a] ? k : a), 'concept') : null);
+  const rows = all.filter((r) => (!secSel.value || r.sec === secSel.value) && (!q || r.topic.toLowerCase().includes(q)) && (!topicState.few || !r.lowData) && (!topicState.why || main(r.c) === topicState.why));
+  const key = topicState.sort, dir = topicState.dir;
+  const val = (r) => (key === 'sec' || key === 'topic' ? r[key] : r[key] ?? -Infinity);
+  rows.sort((a, b) => { const x = val(a), y = val(b); const d = typeof x === 'string' ? x.localeCompare(y) : x - y; return d * dir || (b.priority - a.priority) || (b.n - a.n); });
+  for (const th of document.querySelectorAll('#topics th[data-sort]')) { if (th.dataset.sort === key) th.setAttribute('aria-sort', dir > 0 ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort'); }
+  const shown = rows.slice(0, 80);
+  const maxP = Math.max(1, ...shown.map((r) => r.priority));
+  for (const r of shown) {
     const tr = el('tr');
-    const name = el('td', null, r.k.slice(2).join(' · ')); if (r.lowData) name.append(el('span', 'low', ' few questions'));
-    const sec = r.k[1] === 'na' ? 'Other' : r.k[1];
-    tr.append(el('td', null, oneExam ? sec : `${r.k[0]} ${sec}`), name, el('td', 'num', r.n), el('td', 'num', pct(r.accuracy)), el('td', 'num', pct(r.smoothed)), el('td', 'num', mmss(r.avgTimeS * 1000)));
-    const c = why[r.k.join('|')]; const wtd = el('td');
-    if (c?.wrong) { const w = el('span', 'why'); for (const kind of ['concept', 'time', 'careless']) if (c[kind]) { const seg = el('i', 'c-' + kind); seg.style.width = (c[kind] / c.wrong) * 100 + '%'; w.append(seg); } w.title = `${c.wrong} wrong or skipped: ${c.concept} didn't know, ${c.time} time, ${c.careless} changed away from the right answer`; wtd.append(w); }
+    const name = el('td', null, r.topic); if (r.lowData) name.append(el('span', 'low', ' few questions'));
+    tr.append(el('td', null, r.sec), name, el('td', 'num', r.n), el('td', 'num', pct(r.accuracy)), el('td', 'num', pct(r.smoothed)), el('td', 'num', mmss(r.avgTimeS * 1000)));
+    const c = r.c; const wtd = el('td');
+    if (c.wrong) { const w = el('span', 'why'); for (const kind of ['concept', 'time', 'careless']) if (c[kind]) { const seg = el('i', 'c-' + kind); seg.style.width = (c[kind] / c.wrong) * 100 + '%'; w.append(seg); } w.title = `${c.wrong} wrong or skipped: ${c.concept} didn't know, ${c.time} time, ${c.careless} changed away from the right answer`; wtd.append(w); }
     tr.append(wtd);
     const bar = el('td'); const b = el('i', 'bar'); b.style.width = (r.priority / maxP) * 100 + '%'; bar.append(b); bar.title = `≈${r.priority} marks lost`; tr.append(bar);
     tb.append(tr);
   }
-  $('#topics-empty').hidden = rows.length > 0;
+  $('#t-count').textContent = rows.length === all.length ? `${all.length} topics` : `${rows.length} of ${all.length} topics`;
+  $('#topics-empty').hidden = all.length > 0;
 }
 function renderPatterns(agg) {
   const box = $('#patterns'); box.textContent = '';
@@ -618,7 +633,15 @@ function renderReports() {
   $('#reportbtn').addEventListener('click', writeReport);
   $('#labelbtn').addEventListener('click', labelAll);
   $('#verifybtn').addEventListener('click', verifyKeys);
-  $('#sc-date').value = new Date().toISOString().slice(0, 10);
+  { const d = new Date(); $('#sc-date').value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+  { let t; $('#t-q').addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { topicState.q = $('#t-q').value; renderTopics(); }, 150); }); }
+  $('#t-sec').addEventListener('change', () => { topicState.sec = $('#t-sec').value; renderTopics(); });
+  $('#t-why').addEventListener('change', () => { topicState.why = $('#t-why').value; renderTopics(); });
+  $('#t-few').addEventListener('change', () => { topicState.few = $('#t-few').checked; renderTopics(); });
+  for (const th of document.querySelectorAll('#topics th[data-sort]')) th.addEventListener('click', () => {
+    const k = th.dataset.sort; if (topicState.sort === k) topicState.dir *= -1; else { topicState.sort = k; topicState.dir = k === 'sec' || k === 'topic' || k === 'accuracy' || k === 'smoothed' ? 1 : -1; }
+    renderTopics();
+  });
   $('#sc-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const num = (id) => { const v = $(id).value.trim(); return v === '' ? undefined : Number(v); };

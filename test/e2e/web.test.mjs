@@ -61,6 +61,19 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   assert.ok(await page.locator('#timing .tm').count() >= 3, 'timing per section');
   assert.match(await page.textContent('#timing'), /vs pace 2:09/);
   assert.ok(await page.locator('#topics tbody .why').count() > 0, 'why-wrong bars');
+  // topics table: filter and sort
+  await page.selectOption('#t-sec', 'GMAT Quant');
+  const tsecs = await page.$$eval('#topics tbody tr td:first-child', (tds) => tds.map((t) => t.textContent));
+  assert.ok(tsecs.length > 0 && tsecs.every((x) => x === 'GMAT Quant'), 'section filter: ' + tsecs);
+  await page.click('#topics th[data-sort="n"]');
+  const ns = await page.$$eval('#topics tbody tr td:nth-child(3)', (tds) => tds.map((t) => +t.textContent));
+  assert.deepEqual(ns, [...ns].sort((x, y) => y - x), 'sorted by Qs, most first');
+  assert.equal(await page.getAttribute('#topics th[data-sort="n"]', 'aria-sort'), 'descending');
+  await page.click('#topics th[data-sort="n"]');
+  assert.equal(await page.getAttribute('#topics th[data-sort="n"]', 'aria-sort'), 'ascending');
+  await page.fill('#t-q', 'zzzz'); await page.waitForFunction(() => /^0 of/.test(document.querySelector('#t-count').textContent));
+  await page.fill('#t-q', ''); await page.selectOption('#t-sec', ''); await page.click('#topics th[data-sort="priority"]');
+  await page.waitForFunction(() => !/ of /.test(document.querySelector('#t-count').textContent));
   const addScore = async (date, kind, total, q, v, di) => {
     await page.evaluate(() => { document.querySelector('#sc-add').open = true; });
     await page.fill('#sc-date', date); await page.selectOption('#sc-kind', kind); await page.fill('#sc-total', String(total));
