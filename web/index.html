@@ -45,10 +45,10 @@ img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transp
 <header class="band"><div class="wrap">
   <div class="who"><h1>Mock Tracker</h1><div id="whoami" hidden>Signed in as <b></b><button type="button">Switch user</button></div></div>
   <div class="kpis" aria-live="polite">
-    <div class="kpi"><b id="kpi-questions">0</b><span>questions attempted</span></div>
-    <div class="kpi"><b id="kpi-acc">–</b><span>accuracy</span></div>
-    <div class="kpi"><b id="kpi-sessions">0</b><span>sessions</span></div>
-    <div class="kpi"><b id="kpi-changes">–</b><span>answer changes / question</span></div>
+    <div class="kpi"><b id="kpi-score">–</b><span id="kpi-score-note">expected exam score</span></div>
+    <div class="kpi"><b id="kpi-questions">0</b><span>questions practised</span></div>
+    <div class="kpi"><b id="kpi-acc">–</b><span>right</span></div>
+    <div class="kpi"><b id="kpi-sessions">0</b><span>practice sessions</span></div>
     <div id="kpi-split"></div>
   </div>
 </div></header>
@@ -66,7 +66,7 @@ img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transp
 .err{color:var(--wrong)}a.filebtn{color:var(--ink);text-decoration:none}
 @media(max-width:700px){.databar{grid-template-columns:minmax(0,1fr)}.databar .actions{justify-content:flex-start}}
 </style>
-<section class="band" style="padding-bottom:0"><div class="wrap">
+<div id="recslot-top"><section class="band" id="recband" style="padding-bottom:0"><div class="wrap">
   <div id="strangers" hidden role="alert" style="background:var(--wrong);color:#fff;border-radius:14px;padding:18px 20px;margin:0 0 12px;font-size:16px">
     <strong style="font-size:20px;display:block">⚠ Sync stopped: files Mock Tracker did not make</strong>
     <p style="margin:6px 0">These files in your folder don't follow Mock Tracker's naming, so nothing was synced. Rename them, move them out of the folder, or skip them.</p>
@@ -95,7 +95,7 @@ img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transp
       </div>
     </details>
   </div>
-</div></section>
+</div></section></div>
 
 <style>
 #empty .sheet{opacity:.55}
@@ -148,6 +148,10 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
 #qdialog .shot{width:100%;border:1px solid var(--line);border-radius:8px;margin:8px 0}#qdialog dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:14px}#qdialog dt{color:var(--muted)}#qdialog dd{margin:0}
 #qdialog-close{position:sticky;top:0;float:right}.opts{font-size:14px}
 </style>
+<div id="qdialog" hidden role="dialog" aria-modal="true" aria-label="Question"><div class="box"><button id="qdialog-close" type="button">Close</button><div id="qdialog-body"></div></div></div>
+
+<main id="main" hidden>
+<section class="band" id="nextband" style="padding-bottom:0"><div class="wrap paper"><h2>What to work on next</h2><p class="muted" id="next-sub" style="font-size:14px"></p><ol id="next" class="next"></ol></div></section>
 <section class="band" id="scoreband" style="padding-bottom:0"><div class="wrap two">
   <div class="paper">
     <div class="reprow"><h2 style="margin-right:auto">Your practice test scores</h2><label class="muted" for="sc-target">Target score</label><input id="sc-target" type="number" min="205" max="805" step="10" value="745" aria-label="Target score"></div>
@@ -168,6 +172,31 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
   </div>
   <div class="paper"><h2>Time per question</h2><p class="muted" style="font-size:13px">The real GMAT gives you 45 minutes per section. That is about 2:09 per question in Quant, 1:57 in Verbal and 2:15 in Data Insights.</p><div id="timing"></div></div>
 </div></section>
+<section class="band" style="padding-top:0"><div class="wrap two">
+  <div class="paper"><h2>All topics</h2><p class="muted" style="font-size:13px">"Right" is the share you got right. "Adjusted" is the same figure evened out for topics where you have done only a few questions, so one lucky or unlucky question does not distort it. "Marks lost" is roughly how many questions the topic has cost you. Why wrong: <span class="why-key"><i class="c-concept"></i>didn't know how to solve it</span> <span class="why-key"><i class="c-time"></i>ran out of time or rushed</span> <span class="why-key"><i class="c-careless"></i>changed a right answer to a wrong one</span></p>
+    <div class="tfilt"><input id="t-q" type="search" placeholder="Filter topics" aria-label="Filter topics"><select id="t-sec" aria-label="Section"></select>
+      <select id="t-why" aria-label="Main reason wrong"><option value="">Any reason wrong</option><option value="concept">Mostly didn't know</option><option value="time">Mostly time</option><option value="careless">Mostly changed away</option></select>
+      <label><input id="t-few" type="checkbox"> Hide topics with few questions</label><span id="t-count" class="muted"></span></div>
+    <div class="scroll"><table id="topics" class="stack"><thead><tr><th data-sort="sec">Section</th><th data-sort="topic">Topic</th><th class="num" data-sort="n">Qs</th><th class="num" data-sort="accuracy">Right</th><th class="num" data-sort="smoothed">Adjusted</th><th class="num" data-sort="avgTimeS">Avg time</th><th data-sort="wrong">Why wrong</th><th data-sort="priority">Marks lost</th></tr></thead><tbody></tbody></table></div>
+    <p id="topics-empty" class="muted" hidden>Topics appear once questions are classified.</p></div>
+  <div style="display:grid;gap:24px;align-content:start">
+    <div class="paper"><h2>Common mistakes</h2><div id="patterns"></div></div>
+    <div class="paper" id="healthbox"><h2>Problems in your recordings</h2><div id="health"></div><p id="healthmsg" class="muted" style="font-size:14px" aria-live="polite"></p></div>
+    <div class="paper"><h2>Share right, week by week</h2><div class="fig"><svg id="trend" role="img" aria-label="Weekly accuracy by exam"></svg></div></div>
+  </div>
+</div></section>
+<div class="folds">
+<details class="fold" id="fold-session"><summary><span class="wrap">Look at a past session question by question</span></summary>
+<section class="band"><div class="wrap">
+  <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px"><label for="pick" class="muted">Choose a practice session</label><select id="pick"></select></div>
+  <div class="sheetwrap">
+    <div class="paper"><h2 id="sheet-title"></h2><p id="sheet-sub" class="muted"></p><div id="sheet" class="sheet"></div>
+      <p class="legend">Each box is one question. A green edge means right, red means wrong, grey means the correct answer is not known yet, and an empty box means you left it unanswered. The bar under each box shows how long it took compared with the other questions. Click a box to see how you worked through it.</p></div>
+    <div class="paper" id="qdetail" aria-live="polite"></div>
+  </div>
+</div></section>
+</details>
+<details class="fold" id="fold-bank"><summary><span class="wrap">All questions you've done</span></summary>
 <section class="band" id="bankband" style="padding-bottom:0"><div class="wrap paper">
   <div class="reprow"><h2 style="margin-right:auto">Question bank</h2><span id="bank-count" class="muted"></span></div>
   <div class="filters">
@@ -181,35 +210,26 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
   <div id="bank"></div>
   <div class="pager"><button id="bank-prev" type="button">Previous</button><span id="bank-page" class="muted"></span><button id="bank-next" type="button">Next</button></div>
 </div></section>
-<div id="qdialog" hidden role="dialog" aria-modal="true" aria-label="Question"><div class="box"><button id="qdialog-close" type="button">Close</button><div id="qdialog-body"></div></div></div>
 
-<main id="main" hidden>
-<section class="band"><div class="wrap">
-  <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px"><label for="pick" class="muted">Choose a practice session</label><select id="pick"></select></div>
-  <div class="sheetwrap">
-    <div class="paper"><h2 id="sheet-title"></h2><p id="sheet-sub" class="muted"></p><div id="sheet" class="sheet"></div>
-      <p class="legend">Each box is one question. A green edge means right, red means wrong, grey means the correct answer is not known yet, and an empty box means you left it unanswered. The bar under each box shows how long it took compared with the other questions. Click a box to see how you worked through it.</p></div>
-    <div class="paper" id="qdetail" aria-live="polite"></div>
-  </div>
-</div></section>
-
-<style>
-#report{font-size:16px;max-width:70ch}#report h3{font-size:22px;margin:20px 0 6px;color:var(--omr)}#report ul{padding-left:20px}
-.reprow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.replink{border-color:var(--line);font-size:14px;min-height:36px}
-</style>
+</details>
+<details class="fold" id="fold-report"><summary><span class="wrap">Coach's report from Claude</span></summary>
 <section class="band" style="padding-top:0"><div class="wrap paper">
   <div class="reprow"><h2 style="margin-right:auto">Coach's report</h2><button id="copybtn" type="button">Copy prompt</button><button id="reportbtn" class="primary" type="button">Write report for this section</button></div>
   <p id="reportnote" class="muted"></p>
   <div id="report"></div>
   <div class="reprow" style="margin-top:12px"><span class="muted" style="font-size:14px">Earlier reports</span><span id="reports" class="reprow"></span></div>
 </div></section>
-
+</details>
+</div>
+</main>
+<style>
+#report{font-size:16px;max-width:70ch}#report h3{font-size:22px;margin:20px 0 6px;color:var(--omr)}#report ul{padding-left:20px}
+.reprow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.replink{border-color:var(--line);font-size:14px;min-height:36px}
+</style>
 <style>
 #aibox summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}#aibox .row{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:8px}
 #aibox label{display:grid;gap:4px;font-size:14px;flex:1 1 240px}#aibox input{min-height:44px;font-size:16px;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px}
 </style>
-
-
 <style>
 .two{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:24px}@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-weight:600;color:var(--muted)}
@@ -227,20 +247,11 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 6px;b
 #topics th[data-sort]{cursor:pointer;user-select:none;white-space:nowrap}#topics th[data-sort]:hover,#topics th[aria-sort]{color:var(--ink)}#topics th[aria-sort=ascending]::after{content:" ▲"}#topics th[aria-sort=descending]::after{content:" ▼"}
 .edit{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:13px}
 </style>
-<section class="band" style="padding-top:0"><div class="wrap two">
-  <div class="paper"><h2>Topics costing you the most marks</h2><p class="muted" style="font-size:13px">"Right" is the share you got right. "Adjusted" is the same figure evened out for topics where you have done only a few questions, so one lucky or unlucky question does not distort it. "Marks lost" is roughly how many questions the topic has cost you. Why wrong: <span class="why-key"><i class="c-concept"></i>didn't know how to solve it</span> <span class="why-key"><i class="c-time"></i>ran out of time or rushed</span> <span class="why-key"><i class="c-careless"></i>changed a right answer to a wrong one</span></p>
-    <div class="tfilt"><input id="t-q" type="search" placeholder="Filter topics" aria-label="Filter topics"><select id="t-sec" aria-label="Section"></select>
-      <select id="t-why" aria-label="Main reason wrong"><option value="">Any reason wrong</option><option value="concept">Mostly didn't know</option><option value="time">Mostly time</option><option value="careless">Mostly changed away</option></select>
-      <label><input id="t-few" type="checkbox"> Hide topics with few questions</label><span id="t-count" class="muted"></span></div>
-    <div class="scroll"><table id="topics" class="stack"><thead><tr><th data-sort="sec">Section</th><th data-sort="topic">Topic</th><th class="num" data-sort="n">Qs</th><th class="num" data-sort="accuracy">Right</th><th class="num" data-sort="smoothed">Adjusted</th><th class="num" data-sort="avgTimeS">Avg time</th><th data-sort="wrong">Why wrong</th><th data-sort="priority">Marks lost</th></tr></thead><tbody></tbody></table></div>
-    <p id="topics-empty" class="muted" hidden>Topics appear once questions are classified.</p></div>
-  <div style="display:grid;gap:24px;align-content:start">
-    <div class="paper"><h2>Common mistakes</h2><div id="patterns"></div></div>
-    <div class="paper" id="healthbox"><h2>Problems in your recordings</h2><div id="health"></div><p id="healthmsg" class="muted" style="font-size:14px" aria-live="polite"></p></div>
-    <div class="paper"><h2>Share right, week by week</h2><div class="fig"><svg id="trend" role="img" aria-label="Weekly accuracy by exam"></svg></div></div>
-  </div>
-</div></section>
-</main>
+<style>
+.next{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:12px}.next li{padding:14px 16px;border:1px solid var(--line);border-left:6px solid var(--omr);border-radius:10px;background:var(--bg)}.next li b{display:block;font-size:17px;margin-bottom:4px}.next li p{margin:2px 0;font-size:15px}.next li .todo{font-weight:600}.next li.timing{border-left-color:#d99a00}.next li.score{border-left-color:#2fa866}
+.folds{padding:8px 0 24px}details.fold>summary{list-style:none;cursor:pointer;padding:6px 0}details.fold>summary::-webkit-details-marker{display:none}details.fold>summary .wrap{display:flex;align-items:center;gap:10px;min-height:56px;font-weight:700;font-size:18px;border:1px solid var(--line);border-radius:14px;background:var(--paper);padding:0 18px}details.fold>summary .wrap::before{content:"▸";color:var(--omr)}details.fold[open]>summary .wrap::before{content:"▾"}
+</style>
+<div id="recslot-bottom"></div>
 
 <style>#fb textarea{width:100%;min-height:110px;font:16px/1.5 inherit;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:10px}#fb .reprow{margin-top:8px}#fb-files{font-size:13px;margin:6px 0}</style>
 

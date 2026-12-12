@@ -52,8 +52,10 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   assert.match(msg, /62 new section\(s\)/); assert.match(msg, /1 already uploaded/); assert.match(msg, /1 not Mock Tracker/);
   assert.equal(await page.textContent('#kpi-sessions'), '62');
   assert.deepEqual(errors.filter((e) => !/favicon|status of 404/.test(e)), [], 'no errors after upload');
+  assert.equal(await page.isVisible('#sheet'), false, 'the answer sheet starts folded');
+  await page.evaluate(() => document.querySelectorAll('details.fold').forEach((d) => (d.open = true)));
   assert.ok(await page.locator('#sheet .q').count() >= 18);
-  await page.locator('#sheet .q').first().click();
+  await page.evaluate(() => document.querySelectorAll('details.fold').forEach((d) => (d.open = true))); await page.locator('#sheet .q').first().click();
   assert.match(await page.textContent('#qdetail'), /Answers you picked, in order/);
   assert.ok(await page.locator('#topics tbody tr').count() > 5);
   assert.ok(await page.locator('#trend polyline').count() >= 2);
@@ -61,6 +63,9 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   assert.ok(await page.locator('#timing .tm').count() >= 3, 'timing per section');
   assert.match(await page.textContent('#timing'), /allows about 2:09/);
   assert.ok(await page.locator('#topics tbody .why').count() > 0, 'why-wrong bars');
+  assert.ok(await page.locator('#next li').count() >= 2, 'what to work on next');
+  assert.match(await page.textContent('#next'), /What to do: /);
+  assert.equal(await page.isVisible('#recslot-bottom #recband'), true, 'folder buttons move to the bottom once there is data');
   // topics table: filter and sort
   await page.selectOption('#t-sec', 'GMAT Quant');
   const tsecs = await page.$$eval('#topics tbody tr td:first-child', (tds) => tds.map((t) => t.textContent));
@@ -98,6 +103,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   await page.setViewportSize({ width: 380, height: 800 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
   await page.screenshot({ path: path.join(os.tmpdir(), 'mt-web-phone.png') });
+  await page.evaluate(() => document.querySelectorAll('details.fold').forEach((d) => (d.open = true)));
   // question bank: cards, one with a screenshot, filters, detail dialog
   assert.match(await page.textContent('#progmsg'), /1 question image/);
   assert.match(await page.textContent('#bank-count'), /^1,200 question\(s\) · 1,222 attempt\(s\)$/);
@@ -147,7 +153,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   await page.waitForFunction(() => /disputed/.test(document.querySelector('#labelmsg').textContent), null, { timeout: 15000 });
   assert.match(await page.textContent('#health'), /disputed by Claude/);
   // owner corrects a topic; it sticks
-  await page.locator('#sheet .q').first().click();
+  await page.evaluate(() => document.querySelectorAll('details.fold').forEach((d) => (d.open = true))); await page.locator('#sheet .q').first().click();
   await page.selectOption('#qdetail select', { index: 2 });
   await page.click('#qdetail button');
   await page.waitForFunction(() => /set by you/.test(document.querySelector('#qdetail').textContent), null, { timeout: 5000 });

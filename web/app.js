@@ -1,7 +1,7 @@
 // Mock Tracker website: upload PNGs -> decode -> history -> Claude labels + reports.
 import { decode } from './codec/mtpng.js';
 import { History } from './codec/history.js';
-import { validScore, projection, causes, timing, isTotal, DEFAULT_TARGET } from './codec/score.js';
+import { validScore, projection, causes, timing, nextSteps, isTotal, DEFAULT_TARGET } from './codec/score.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e; };
@@ -375,6 +375,7 @@ function renderMarkdown(box, md) {
 function render() {
   const all = H.sessions();
   $('#empty').hidden = all.length > 0; $('#main').hidden = all.length === 0;
+  { const rb = $('#recband'), slot = all.length ? $('#recslot-bottom') : $('#recslot-top'); if (rb && rb.parentElement !== slot) slot.append(rb); } // folder and Drive buttons: on top until there is data, then at the bottom
   const nQ = all.reduce((s, r) => s + r.questions.length, 0);
   $('#kpi-sessions').textContent = all.length.toLocaleString();
   $('#kpi-questions').textContent = nQ.toLocaleString();
@@ -385,16 +386,15 @@ function render() {
   const exams = new Set(Object.keys(agg.byExamSection).map((k) => k.split('|')[0]));
   for (const [k, v] of Object.entries(agg.byExamSection).sort((a, b) => b[1].n - a[1].n)) {
     const [ex, sec] = k.split('|'); if (!v.n) continue;
-    const chip = el('span'); chip.append(el('b', null, `${exams.size > 1 ? ex + ' ' : ''}${sec === 'na' ? 'Other' : sec}`), ` ${v.n} · ${v.accuracy == null ? 'no key' : pct(v.accuracy)}`); split.append(chip);
+    const chip = el('span'); chip.append(el('b', null, `${exams.size > 1 ? ex + ' ' : ''}${sec === 'na' ? 'Other' : sec}`), `: ${v.n} questions${v.accuracy == null ? '' : ', ' + pct(v.accuracy) + ' right'}`); split.append(chip);
   }
-  const changes = all.reduce((s, r) => s + r.metrics.reduce((a, m) => a + (m.changes || 0), 0), 0);
-  $('#kpi-changes').textContent = nQ ? (changes / nQ).toFixed(2) : '–';
+  { const pr = projection(H.liveScores(), H.target ?? DEFAULT_TARGET); $('#kpi-score').textContent = pr ? pr.projected : '–'; $('#kpi-score-note').textContent = pr ? `expected exam score (target ${H.target ?? DEFAULT_TARGET})` : 'expected exam score: needs an official practice exam'; }
   const waiting = H.unlabeled(100000).length;
   $('#labelbtn').hidden = !aiReady() || waiting === 0;
   $('#labelbtn').textContent = `Classify ${waiting.toLocaleString()} question(s) by topic`;
   if (!selected && all.length) selected = all.at(-1).meta.sid;
   if (bankState) renderBank(); // undefined on the very first render, before the bank code below has run
-  renderSessionPicker(all); renderSheet(); renderTopics(agg); renderPatterns(agg); renderTrend(agg); renderReports(); renderHealth(all, agg); renderScores(); renderTiming();
+  renderSessionPicker(all); renderSheet(); renderTopics(agg); renderPatterns(agg); renderTrend(agg); renderReports(); renderHealth(all, agg); renderScores(); renderTiming(); renderNext();
   $('#verifybtn').hidden = !aiReady() || H.toVerify(1).length === 0;
   $('#reportbtn').disabled = !aiReady() || !selected;
   $('#copybtn').disabled = !selected;
@@ -479,7 +479,7 @@ function renderScores() {
     const row = el('div');
     const secs = ['q', 'v', 'di'].filter((k) => Number.isInteger(sc[k])).map((k) => `${SEC_NAME[k]} ${sc[k]}`).join(' · ');
     row.append(el('span', null, `${sc.date} · ${sc.kind === 'official' ? 'Official GMAT practice exam' : 'Other company'}${sc.provider ? ' (' + sc.provider + ')' : ''} · total ${sc.total}${secs ? ' · ' + secs : ''}`));
-    const del = el('button', null, 'Delete'); del.type = 'button'; del.onclick = async () => { H.removeScore(sc.id); await saveScores(); renderScores(); };
+    const del = el('button', null, 'Delete'); del.type = 'button'; del.onclick = async () => { H.removeScore(sc.id); await saveScores(); render(); };
     row.append(del); list.append(row);
   }
   drawScores(live, target);
@@ -508,8 +508,7 @@ function drawScores(live, target) {
   if (!s._ro) { s._ro = new ResizeObserver(() => s._draw()); s._ro.observe(s); }
 }
 function renderTiming() {
-  const rows = []; for (const { rec, m } of H.rows()) rows.push({ key: `${rec.meta.exam || 'OTHER'}|${rec.meta.section || 'na'}`, sid: rec.meta.sid, i: m.i, nInSession: rec.metrics.length, m });
-  const t = timing(rows); const box = $('#timing'); box.textContent = '';
+  const t = timing(timingRows()); const box = $('#timing'); box.textContent = '';
   const oneExam = new Set(Object.keys(t).map((k) => k.split('|')[0])).size <= 1;
   const keys = Object.keys(t).filter((k) => t[k].n >= 5).sort((a, b) => t[b].n - t[a].n);
   if (!keys.length) { box.append(el('p', 'muted', 'This appears after you have done a few questions.')); return; }
@@ -528,6 +527,21 @@ function renderTiming() {
 }
 const topicState = { q: '', sec: '', why: '', few: false, sort: 'priority', dir: -1 };
 let lastAgg = null;
+function topicRows(agg) {
+  const why = causes([...H.rows()].map(({ rec, m, topic, subtopic }) => ({ key: `${rec.meta.exam || 'OTHER'}|${rec.meta.section || 'na'}|${topic || 'Unlabeled'}${subtopic ? '|' + subtopic : ''}`, m })));
+  return Object.entries(agg.byTopic).map(([k, v]) => { const kk = k.split('|'); return { key: k, kk, section: kk[1] === 'na' ? 'Other' : kk[1], topic: kk.slice(2).join(' · '), c: why[k] || { wrong: 0, concept: 0, time: 0, careless: 0 }, ...v }; });
+}
+function timingRows() { const rows = []; for (const { rec, m } of H.rows()) rows.push({ key: `${rec.meta.exam || 'OTHER'}|${rec.meta.section || 'na'}`, sid: rec.meta.sid, i: m.i, nInSession: rec.metrics.length, m }); return rows; }
+const notOnGmat = (t) => t.kk[0] === 'GMAT' && /^Sentence Correction/.test(t.topic); // removed from the current GMAT (Focus Edition)
+function renderNext() {
+  const agg = lastAgg || H.aggregates(); const all = H.sessions();
+  const nQ = all.reduce((s, r) => s + r.questions.length, 0);
+  const steps = nextSteps({ topics: topicRows(agg).filter((t) => t.topic !== 'Unlabeled' && !notOnGmat(t)), timing: timing(timingRows()), hasOfficial: H.liveScores().some((x) => x.kind === 'official' && validScore(x).ok), nQuestions: nQ });
+  const ol = $('#next'); ol.textContent = '';
+  const sc = topicRows(agg).filter(notOnGmat).reduce((a, t) => a + t.n, 0);
+  $('#next-sub').textContent = (steps.length ? `Based on the ${nQ.toLocaleString()} questions you have practised. The first item is where you lose the most marks.` : 'Nothing stands out yet. Keep practising with the extension on, and suggestions appear here once there is enough to go on.') + (sc ? ` ${sc} Sentence Correction question${sc > 1 ? 's are' : ' is'} left out: that question type is no longer on the GMAT.` : '');
+  for (const st of steps) { const li = el('li', st.kind); li.append(el('b', null, st.title), el('p', null, st.why), el('p', 'todo', 'What to do: ' + st.todo)); ol.append(li); }
+}
 function renderTopics(agg = lastAgg) {
   if (!agg) return; lastAgg = agg;
   const tb = $('#topics tbody'); tb.textContent = '';
@@ -550,7 +564,7 @@ function renderTopics(agg = lastAgg) {
   const maxP = Math.max(1, ...shown.map((r) => r.priority));
   for (const r of shown) {
     const tr = el('tr');
-    const name = el('td', null, r.topic); if (r.lowData) name.append(el('span', 'low', ' few questions'));
+    const name = el('td', null, r.topic); if (r.lowData) name.append(el('span', 'low', ' few questions')); if (r.k[0] === 'GMAT' && /^Sentence Correction/.test(r.topic)) name.append(el('span', 'low', ' no longer on the GMAT'));
     tr.append(el('td', null, r.sec), name, el('td', 'num', r.n), el('td', 'num', pct(r.accuracy)), el('td', 'num', pct(r.smoothed)), el('td', 'num', mmss(r.avgTimeS * 1000)));
     const c = r.c; const wtd = el('td');
     if (c.wrong) { const w = el('span', 'why'); for (const kind of ['concept', 'time', 'careless']) if (c[kind]) { const seg = el('i', 'c-' + kind); seg.style.width = (c[kind] / c.wrong) * 100 + '%'; w.append(seg); } w.title = `${c.wrong} wrong or left unanswered: ${c.concept} didn't know how to solve, ${c.time} ran out of time or rushed, ${c.careless} changed a right answer to a wrong one`; wtd.append(w); }
@@ -662,12 +676,12 @@ function renderReports() {
     const chk = validScore(sc); if (!chk.ok) { $('#sc-err').textContent = 'Not saved. ' + chk.errors.map((x) => x[0].toUpperCase() + x.slice(1)).join('. ') + '.'; return; }
     $('#sc-err').textContent = ''; H.setScore(sc); await saveScores();
     for (const id of ['#sc-total', '#sc-q', '#sc-v', '#sc-di', '#sc-provider']) $(id).value = '';
-    note('info', `Score added: ${sc.date} ${sc.kind} ${sc.total}`); renderScores();
+    note('info', `Score added: ${sc.date} ${sc.kind} ${sc.total}`); render();
   });
   $('#sc-target').addEventListener('change', async () => {
     const v = Number($('#sc-target').value);
     if (!isTotal(v)) { $('#sc-err').textContent = 'The target must be a real GMAT score: between 205 and 805, ending in 5 (for example 745).'; $('#sc-target').value = H.target ?? DEFAULT_TARGET; return; }
-    $('#sc-err').textContent = ''; H.target = v; H.targetAt = new Date().toISOString(); await saveScores(); renderScores();
+    $('#sc-err').textContent = ''; H.target = v; H.targetAt = new Date().toISOString(); await saveScores(); render();
   });
   // ---- remembered folder + auto-sync (GitHub Pages in Chrome/Edge; not possible inside the claude.ai frame) ----
   if (window.showDirectoryPicker && window === top) {

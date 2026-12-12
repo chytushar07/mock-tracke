@@ -71,3 +71,22 @@ test('History keeps scores and target through JSON', () => {
   assert.equal(projection(back.scores).n, 2, 'deleted markers never count');
   assert.deepEqual(History.fromJSON({}).scores, []);
 });
+
+import { nextSteps } from '../../codec/score.js';
+test('nextSteps: top topics by marks lost with their main reason, then timing, then an official test', () => {
+  const topics = [
+    { section: 'Verbal', topic: 'Sentence Correction · Comparisons', judged: 9, correct: 4, priority: 4, lowData: false, c: { wrong: 5, concept: 4, time: 1, careless: 0 } },
+    { section: 'Quant', topic: 'Problem Solving · Arithmetic', judged: 6, correct: 3, priority: 3, lowData: true, c: { wrong: 3, concept: 0, time: 3, careless: 0 } },
+    { section: 'Verbal', topic: 'Critical Reasoning · Weaken', judged: 17, correct: 13, priority: 3.5, lowData: false, c: { wrong: 4, concept: 1, time: 0, careless: 3 } },
+    { section: 'Verbal', topic: 'One miss', judged: 9, correct: 8, priority: 9, lowData: false, c: { wrong: 1, concept: 1, time: 0, careless: 0 } },
+  ];
+  const s = nextSteps({ topics, timing: { 'GMAT|Quant': { n: 40, paceS: 129, overPace: 0.1, fastAcc: 0.8, slowAcc: 0.4, endAcc: null, restAcc: null } }, hasOfficial: false, nQuestions: 200 });
+  assert.equal(s.length, 3);
+  assert.equal(s[0].title, 'Sentence Correction · Comparisons (Verbal): 4 of 9 right'); assert.match(s[0].why, /did not know how to solve/); assert.match(s[0].why, /^Of the 5 you got wrong,/);
+  assert.match(s[1].title, /Weaken/); assert.match(s[1].todo, /Keep your first answer/);
+  assert.equal(s[2].kind, 'timing'); assert.match(s[2].why, /more than 3:14/); assert.match(s[2].todo, /2:09/);
+  const t = nextSteps({ topics: [topics[1]], timing: {}, hasOfficial: false, nQuestions: 200 });
+  assert.match(t[0].todo, /timer, aiming for about 2:09/); assert.equal(t[1].kind, 'score');
+  assert.deepEqual(nextSteps({ topics: [], timing: {}, hasOfficial: true, nQuestions: 500 }), []);
+  assert.deepEqual(nextSteps({ topics: [], timing: {}, hasOfficial: false, nQuestions: 10 }), [], 'too little practice to suggest a test');
+});

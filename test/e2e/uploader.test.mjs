@@ -101,7 +101,7 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   await page.waitForFunction(() => document.querySelector('#kpi-sessions').textContent === '1', null, { timeout: 20000 });
   assert.ok(!actions.some((a) => a === 'get' || a === 'put'), 'no downloads or uploads: ' + actions);
   // she sets a topic; it is kept in Drive too
-  await page.locator('#sheet .q').first().click();
+  await page.evaluate(() => document.querySelectorAll('details.fold').forEach((d) => (d.open = true))); await page.locator('#sheet .q').first().click();
   await page.selectOption('#qdetail select', { index: 2 });
   await page.click('#qdetail button');
   await page.waitForFunction(() => /set by you/.test(document.querySelector('#qdetail').textContent), null, { timeout: 5000 });
@@ -120,9 +120,10 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   // the section (all the data) comes now; the question picture only when it comes on screen
   assert.match(await p2.getAttribute('#storemsg', 'data-info'), /2 file\(s\) in Drive, 1 downloaded now, 1 picture\(s\) load as you scroll/);
   assert.equal(await p2.textContent('#kpi-sessions'), '1');
+  await p2.evaluate(() => document.querySelectorAll('details.fold').forEach((d) => (d.open = true)));
   await p2.locator('#bank').scrollIntoViewIfNeeded();
   await p2.waitForFunction(() => { const im = document.querySelector('#bank img'); return im && im.src.startsWith('blob:') && im.naturalWidth > 0; }, null, { timeout: 15000 });
-  await p2.locator('#sheet .q').first().click();
+  await p2.evaluate(() => document.querySelectorAll('details.fold').forEach((d) => (d.open = true))); await p2.locator('#sheet .q').first().click();
   assert.match(await p2.textContent('#qdetail'), /set by you/, 'her topic came back from Drive');
   // next visit: nothing downloaded again; a file deleted in Drive disappears
   gas.trash(/^Q1\.png$/);

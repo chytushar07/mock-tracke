@@ -20,7 +20,7 @@ function add(s, r) {
   if (r.correct !== null && r.correct !== undefined) { s.judged++; if (r.correct) s.correct++; }
   for (const p of r.patterns || []) s.patterns[p] = (s.patterns[p] || 0) + 1;
 }
-const finish = (s) => ({ n: s.n, attempted: s.attempted, accuracy: s.judged ? +(s.correct / s.judged).toFixed(3) : null, avgTimeS: s.n ? Math.round(s.timeMs / s.n / 1000) : 0, changesPerQ: s.n ? +(s.changes / s.n).toFixed(2) : 0, patterns: s.patterns });
+const finish = (s) => ({ n: s.n, attempted: s.attempted, judged: s.judged, correct: s.correct, accuracy: s.judged ? +(s.correct / s.judged).toFixed(3) : null, avgTimeS: s.n ? Math.round(s.timeMs / s.n / 1000) : 0, changesPerQ: s.n ? +(s.changes / s.n).toFixed(2) : 0, patterns: s.patterns });
 
 export class History {
   constructor() { this.byId = new Map(); this.labels = new Map(); this.pending = new Map(); this.reports = []; this.verdicts = new Map(); this.scores = []; this.target = null; }
