@@ -553,15 +553,31 @@ function renderReports() {
       } catch (e) { say('Sync stopped: ' + (e?.message || e)); }
       finally { syncing = false; }
     }
+    // Is this the MockTracker folder (or a person's folder inside it)? Looks at the first level only.
+    async function looksLikeTracker(dir) {
+      if (/^mocktracker$/i.test(dir.name) || PROFILES.some((p) => p.name === dir.name)) return true;
+      for await (const [n, h] of dir.entries()) {
+        if (h.kind === 'directory' && (/^\d{4}$/.test(n) || n === 'diagnostics' || PROFILES.some((p) => p.name === n))) return true;
+      }
+      return false;
+    }
+    function useFolder(dir) {
+      currentDir = dir; seen.clear(); skipped.clear(); $('#strangers').hidden = true;
+      $('#syncfolder').textContent = dir.name;
+      $('#remember').textContent = `Reload my MockTracker folder (${dir.name})`; $('#changefolder').hidden = false;
+    }
+    async function pickFolder() { // always lets you choose again; a wrong folder is not remembered
+      let dir; try { dir = await window.showDirectoryPicker({ id: 'mocktracker-' + (PROFILE || 'me').toLowerCase(), mode: 'read' }); } catch { return null; }
+      if (!(await looksLikeTracker(dir))) { say(`"${dir.name}" doesn't look like your MockTracker folder (it's in Downloads › MockTracker). Nothing was read. Click "Change folder" and choose again.`); $('#syncmsg').scrollIntoView({ behavior: 'smooth', block: 'center' }); return null; }
+      await idbSet('dir', dir); useFolder(dir); return dir;
+    }
     $('#remember').addEventListener('click', async () => {
-      let dir = await idbGet('dir');
-      if (!dir) { try { dir = await window.showDirectoryPicker({ id: 'mocktracker-' + (PROFILE || 'me').toLowerCase(), mode: 'read' }); await idbSet('dir', dir); } catch { return; } }
-      currentDir = dir; $('#syncfolder').textContent = dir.name;
-      $('#remember').textContent = `Reload my MockTracker folder (${dir.name})`;
-      syncOnce({ interactive: true });
+      const dir = (await idbGet('dir')) || await pickFolder(); if (!dir) return;
+      useFolder(dir); syncOnce({ interactive: true });
     });
+    for (const b of ['#changefolder', '#syncchange']) $(b).addEventListener('click', async () => { if (await pickFolder()) syncOnce({ interactive: true }); });
     $('#syncnow').addEventListener('click', () => syncOnce({ interactive: true }));
-    idbGet('dir').then((d) => { if (d) { $('#remember').textContent = `Reload my MockTracker folder (${d.name})`; $('#syncfolder').textContent = d.name; } });
+    idbGet('dir').then((d) => { if (d) { $('#remember').textContent = `Reload my MockTracker folder (${d.name})`; $('#syncfolder').textContent = d.name; $('#changefolder').hidden = false; } });
     import('./drive-config.js').then(async ({ GOOGLE_CLIENT_ID, AUTO_SYNC_MINUTES, UPLOAD_URL }) => {
       const mins = AUTO_SYNC_MINUTES || 5;
       $('#syncevery').textContent = String(mins);

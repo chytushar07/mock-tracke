@@ -63,6 +63,7 @@ img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transp
     <label class="filebtn">Choose folder<input id="folder" type="file" webkitdirectory multiple></label>
     <label class="filebtn">Choose images<input id="files" type="file" accept="image/png" multiple></label>
     <button id="remember" type="button" hidden>Choose &amp; remember my MockTracker folder</button>
+    <button id="changefolder" type="button" hidden>Choose a different folder</button>
     <button id="labelbtn" type="button" hidden>Classify questions by topic</button>
     <button id="verifybtn" type="button" hidden>Check answer keys with Claude</button>
   </div>
@@ -76,6 +77,7 @@ img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transp
     <b>Folder sync</b> <span class="muted">· folder: <span id="syncfolder">not chosen</span> · checks every <span id="syncevery">5</span> min while this tab is open</span>
     <div class="reprow" style="margin-top:8px">
       <button id="syncnow" type="button">Sync now</button>
+      <button id="syncchange" type="button">Change folder</button>
       <label class="muted" style="display:flex;gap:6px;align-items:center"><input id="autosync" type="checkbox" checked> Auto-sync</label>
       <button id="driveconnect" type="button" class="primary" hidden>Connect Google Drive</button>
       <a id="drivelink" target="_blank" rel="noopener" hidden>Open the backup in Drive</a>

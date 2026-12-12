@@ -46,7 +46,7 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
         }
       },
     });
-    window.showDirectoryPicker = async () => dirAt('', 'MockTracker');
+    window.showDirectoryPicker = async () => (window.__pickWrong ? { kind: 'directory', name: 'Pictures', async *entries() { yield ['holiday.jpg', { kind: 'file' }]; }, async queryPermission() { return 'granted'; }, async requestPermission() { return 'granted'; } } : dirAt('', 'MockTracker'));
   }, b64);
 
   // fake Google sign-in + fake Drive
@@ -78,7 +78,13 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   await page.evaluate(() => { window.__msgs = []; new MutationObserver(() => window.__msgs.push(document.querySelector('#syncmsg').textContent)).observe(document.querySelector('#syncmsg'), { childList: true, characterData: true, subtree: true }); });
   await page.click('#driveconnect'); // first: sign in to Google
   await page.waitForFunction(() => /connected/.test(document.querySelector('#driveconnect').textContent), null, { timeout: 20000 });
-  await page.click('#remember'); // then: choose the folder; a file Mock Tracker did not make stops everything
+  // a wrong folder is refused and not remembered; "Change folder" lets you choose again
+  await page.evaluate(() => { window.__pickWrong = true; });
+  await page.click('#remember');
+  await page.waitForFunction(() => /doesn't look like your MockTracker folder/.test(document.querySelector('#syncmsg').textContent));
+  assert.equal(uploads.length, 0);
+  await page.evaluate(() => { window.__pickWrong = false; });
+  await page.click('#syncchange'); // then: choose the folder; a file Mock Tracker did not make stops everything
   await page.waitForSelector('#strangers:not([hidden])', { timeout: 20000 });
   assert.match(await page.textContent('#strangerlist'), /my notes\.png/);
   assert.doesNotMatch(await page.textContent('#strangerlist'), /desktop\.ini/, 'Windows system files are ignored');
