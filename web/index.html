@@ -73,6 +73,11 @@ img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transp
   <ul id="strangerlist" style="margin:6px 0 10px 18px;font-family:monospace;font-size:14px;max-height:180px;overflow:auto"></ul>
   <button type="button" id="strangerskip" style="background:#fff;color:var(--wrong);font-weight:700">Skip these files and sync the rest</button>
 </div>
+<div id="whose" hidden role="alert" style="background:var(--omr);color:#fff;border-radius:14px;padding:16px 20px;margin:12px auto;max-width:1100px;font-size:16px">
+  <strong style="font-size:20px;display:block">Whose recordings are these?</strong>
+  <p style="margin:6px 0 10px"><b id="whosecount"></b> recording(s) in this folder were made before names were added, so they don't say who made them. Choose once for this computer.</p>
+  <div class="reprow"><button type="button" data-owner="Siddhi" style="background:#fff;color:var(--ink);font-weight:700">Siddhi's</button><button type="button" data-owner="Tushar" style="background:#fff;color:var(--ink);font-weight:700">Tushar's</button><button type="button" data-owner="none" style="background:transparent;color:#fff;border-color:#fff">Neither: leave them out</button></div>
+</div>
 <div id="syncband" class="sync" hidden>
     <b>Folder sync</b> <span class="muted">· folder: <span id="syncfolder">not chosen</span> · checks every <span id="syncevery">5</span> min while this tab is open</span>
     <div class="reprow" style="margin-top:8px">

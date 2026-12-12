@@ -134,13 +134,16 @@ async function filesFromDrop(dt) {
   if (entries.length) { for (const e of entries) await walk(e); return out; }
   return [...dt.files];
 }
-// ---------- whose file is it? MockTracker/<Name>/... is that person's; files straight in MockTracker/ are from before
-// people had folders and belong to Tushar. Returns the path inside the person's space, or null for someone else's file.
+// ---------- whose file is it? MockTracker/<Name>/... is that person's. Files straight in MockTracker/ were made before
+// names were added: the site asks once on each computer whose they are (kept in 'mt-unnamed-owner' on this computer).
+// Returns the path inside the person's space, or null for someone else's (or not yet decided) file.
+const unnamedOwner = () => { try { return localStorage.getItem('mt-unnamed-owner') || ''; } catch { return ''; } };
+const isUnnamed = (path) => /^(\d{4}|diagnostics)\//.test(path);
 function ownPath(path, dirName) {
   if (PROFILES.some((p) => p.name === dirName)) return dirName === PROFILE ? path : null; // the chosen folder is a person's own
   const top = path.split('/')[0];
   if (PROFILES.some((p) => p.name === top)) return top === PROFILE ? path.slice(top.length + 1) : null;
-  if (/^(\d{4}|diagnostics)$/.test(top)) return PROFILE === LEGACY ? path : null;
+  if (isUnnamed(path)) return unnamedOwner() === PROFILE ? path : null;
   return path; // something else: shown in the red box
 }
 // ---------- files on this laptop / pictures fetched only when seen ----------
@@ -534,6 +537,11 @@ function renderReports() {
     const permitted = async (dir, ask) => (await dir.queryPermission({ mode: 'read' })) === 'granted' || (ask && (await dir.requestPermission({ mode: 'read' })) === 'granted');
     let drive = null, syncing = false, currentDir = null; // currentDir: the folder chosen in this visit
     const skipped = new Set(); // odd files the person chose to skip in this visit
+    for (const b of document.querySelectorAll('#whose [data-owner]')) b.addEventListener('click', () => {
+      try { localStorage.setItem('mt-unnamed-owner', b.dataset.owner); } catch { /* ignore */ }
+      note('info', `Recordings with no name on this computer marked as ${b.dataset.owner}'s`);
+      $('#whose').hidden = true; seen.clear(); syncOnce({ interactive: true });
+    });
     $('#strangerskip').addEventListener('click', () => { for (const li of $('#strangerlist').children) skipped.add(li.textContent); $('#strangers').hidden = true; syncOnce({ interactive: true }); });
     const say = (t) => { $('#syncmsg').textContent = t; };
     async function syncOnce({ interactive = false } = {}) {
@@ -542,7 +550,12 @@ function renderReports() {
         const dir = currentDir || await idbGet('dir'); if (!dir) { say('Choose your MockTracker folder first.'); return; }
         if (!(await permitted(dir, interactive))) { say('Click "Sync now" to let this page read your folder again.'); return; }
         note('info', `Sync (${interactive ? 'by you' : 'automatic'}): reading folder "${dir.name}"`);
-        const listed = (await readDir(dir)).map((e) => ({ ...e, path: ownPath(e.path, dir.name) })).filter((e) => e.path); // only this person's files
+        const raw = await readDir(dir);
+        const unnamed = PROFILES.some((p) => p.name === dir.name) ? [] : raw.filter((e) => isUnnamed(e.path));
+        $('#whose').hidden = !(unnamed.length && !unnamedOwner());
+        if (unnamed.length && !unnamedOwner()) { $('#whosecount').textContent = String(unnamed.filter((e) => /\.png$/i.test(e.path) && !/\/Q[^/]+\.png$/.test(e.path)).length || unnamed.length); note('warn', `Sync: ${unnamed.length} file(s) have no name on them; asking whose they are`); }
+        else if (unnamed.length) note('info', `Sync: ${unnamed.length} file(s) with no name on them count as ${unnamedOwner()}'s on this computer`);
+        const listed = raw.map((e) => ({ ...e, path: ownPath(e.path, dir.name) })).filter((e) => e.path); // only this person's files
         // only files Mock Tracker made: anything else stops the sync with a big warning, until renamed or skipped
         const { ok: all, strangers } = checkNames(listed);
         const unknown = strangers.filter((e) => !skipped.has(e.path));

@@ -87,6 +87,7 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   await page.click('#syncchange'); // then: choose the folder; a file Mock Tracker did not make stops everything
   await page.waitForSelector('#strangers:not([hidden])', { timeout: 20000 });
   assert.match(await page.textContent('#strangerlist'), /my notes\.png/);
+  assert.equal(await page.isVisible('#whose'), true, 'asks whose the unnamed recording is; her own files are not held up');
   assert.match(await page.textContent('#actlog'), /WARN  Sync stopped: files Mock Tracker did not make: my notes\.png/);
   assert.match(await page.textContent('#actlog'), /Folder "Pictures" refused/);
   assert.doesNotMatch(await page.textContent('#strangerlist'), /desktop\.ini/, 'Windows system files are ignored');
