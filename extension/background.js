@@ -94,16 +94,22 @@ async function doFlush() {
     const batch = []; let size = 0;
     while (i < all.length && batch.length < 10 && (batch.length === 0 || size + all[i].size < 6e6)) { size += all[i].size; batch.push(all[i++]); }
     let j; try { j = await drivePost({ action: 'put', files: batch.map((x) => ({ path: x.path, sha256: x.sha256, data: x.data })) }); }
-    catch (e) { await store.set({ driveLast: { at: Date.now(), error: e.message } }); return { sent, error: e.message }; } // offline: try again later
+    catch (e) { // offline or Drive down: try again later
+      await store.set({ driveLast: { at: Date.now(), error: e.message } });
+      log({ level: 'warn', kind: 'drive', msg: `Drive backup waiting (${e.message}); ${all.length - sent} file(s) kept, retrying every 5 min` }, 'drivefail', 30 * 60e3);
+      return { sent, error: e.message };
+    }
     const done = [];
     for (const x of batch) {
       const r = j.results?.[x.path] || {};
       if (!r.error) done.push(x.path);
       else if (/not a Mock Tracker file name/.test(r.error)) { done.push(x.path); log({ level: 'error', kind: 'drive', msg: `Drive refused ${x.path}: ${r.error}` }); }
+      else log({ level: 'warn', kind: 'drive', msg: `Drive: ${x.path} not saved yet (${r.error}); will retry` });
     }
     await outboxDel(done); sent += done.length;
   }
   await store.set({ driveLast: { at: Date.now(), error: null } });
+  if (sent) log({ kind: 'drive', msg: `Sent ${sent} file(s) to ${dv.person}'s Google Drive` });
   return { sent };
 }
 chrome.alarms.create('outbox', { periodInMinutes: 5 });
@@ -556,6 +562,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     : msg?.type === 'popupStatus' ? popupStatus(msg.tabId)
     : msg?.type === 'driveSetup' ? driveSetup(msg)
     : msg?.type === 'driveFlush' ? flushOutbox()
+    : msg?.type === 'fullLog' ? (async () => ({ ok: true, log: (await store.get('log')).log || [], drive: await driveStatus(), version: chrome.runtime.getManifest().version }))()
     : null;
   if (!p) return false;
   p.then(reply, (e) => reply({ ok: false, error: String(e) }));
@@ -567,7 +574,7 @@ async function popupStatus(tabId) {
   const { log: L = [], warnings = [] } = await store.get(['log', 'warnings']);
   const cfg = await getConfig();
   return { ok: true, drive: await driveStatus(), paused: await isPaused(), guard: guardedTabs.get(tabId) || null, cfgVersion: cfg?.version, updatePending, safetyCopies: (await allCopies()).length, warnings,
-    log: L.filter((e) => e.level !== 'info' || ['guard', 'review', 'update', 'recover', 'resume', 'safety'].includes(e.kind)).slice(-8).reverse(),
+    log: L.filter((e) => e.level !== 'info' || ['guard', 'review', 'update', 'recover', 'resume', 'safety', 'drive', 'save'].includes(e.kind)).slice(-8).reverse(),
     recording: hs.filter((h) => h.status === 'recording' && h.tabId === tabId).map((h) => ({ section: h.meta?.section, since: h.created })), pending: hs.filter((h) => h.status !== 'recording').length, recent: idx.slice(-5).reverse().map((s) => ({ file: s.file, at: s.startUtc })) };
 }
 // ---------- the on/off switch (Pause / Start), remembered across restarts ----------

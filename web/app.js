@@ -22,6 +22,22 @@ const PROFILE = currentProfile() || await askProfile();
 const LEGACY = 'Tushar';
 const pkey = (k) => (PROFILE === LEGACY ? k : `${PROFILE}:${k}`);
 
+// ---------- activity log: every Drive load, folder check and upload, kept in this browser per person ----------
+let actLog = []; try { actLog = JSON.parse(localStorage.getItem(pkey('mt-actlog')) || '[]'); } catch { /* fresh */ }
+function note(level, msg) {
+  actLog.push(`${new Date().toISOString()} ${level.toUpperCase().padEnd(5)} ${msg}`);
+  if (actLog.length > 1500) actLog = actLog.slice(-1500);
+  try { localStorage.setItem(pkey('mt-actlog'), JSON.stringify(actLog)); } catch { actLog = actLog.slice(-300); }
+  renderLog();
+}
+function renderLog() {
+  const pre = document.getElementById('actlog'); if (!pre) return;
+  pre.textContent = actLog.slice(-400).join('\n'); pre.scrollTop = pre.scrollHeight;
+  const errs = actLog.filter((l) => / (ERROR|WARN) /.test(l.slice(24, 31))).length;
+  document.getElementById('actcount').textContent = `(${actLog.length} lines${errs ? `, ${errs} problem(s)` : ''})`;
+}
+note('info', `Page opened as ${PROFILE} · ${location.href.split('?')[0]} · ${navigator.userAgent.replace(/^Mozilla\/5\.0 /, '')}`);
+
 let H = new History();
 let db = null, uid = null, sample = null, col = null;
 let store = null, pushTimer = null; // store: Google Drive via the owner's Apps Script (the record on the GitHub copy)
@@ -59,7 +75,7 @@ async function idbGet(k) { try { const d = await idb(); return await new Promise
 async function idbSet(k, v) { try { const d = await idb(); await new Promise((res) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, pkey(k)); t.oncomplete = res; t.onerror = res; }); } catch { /* private mode */ } }
 const saveLocal = () => {
   const st = clean({ labels: [...H.labels.entries()], reports: H.reports, verdicts: [...H.verdicts.entries()] });
-  if (store) { clearTimeout(pushTimer); pushTimer = setTimeout(() => store.putState(st).catch(() => {}), 1500); } // Drive keeps it too
+  if (store) { clearTimeout(pushTimer); pushTimer = setTimeout(() => store.putState(st).then(() => note('info', `Drive: saved topics/answer checks/reports (${st.labels.length} labels, ${st.reports.length} reports)`), (e) => note('error', 'Drive: could not save topics/reports: ' + e.message)), 1500); } // Drive keeps it too
   return idbSet('state', st);
 };
 function applyState(st, onlyMissing = false) { // onlyMissing: this browser's copy only fills gaps in Drive's
@@ -166,7 +182,7 @@ async function flushPictures() {
       qImages.set(qid, { url: URL.createObjectURL(f), data: d.qdata }); lazyPics.delete(qid);
       for (const im of document.querySelectorAll('img[data-lazy]')) if (im.dataset.lazy === qid) { im.src = qImages.get(qid).url; delete im.dataset.lazy; im.classList.remove('waiting'); }
     }
-  } catch { /* stays grey; tried again when seen again */ }
+  } catch (e) { note('warn', `Pictures: could not fetch ${qids.length} from Drive: ${e?.message || e}`); }
   if (lazyQueue.size) lazyTimer = setTimeout(flushPictures, 250);
 }
 const lazyObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { lazyObserver.unobserve(e.target); wantPicture(e.target.dataset.lazy); } }, { rootMargin: '600px' }) : null;
@@ -525,12 +541,15 @@ function renderReports() {
       try {
         const dir = currentDir || await idbGet('dir'); if (!dir) { say('Choose your MockTracker folder first.'); return; }
         if (!(await permitted(dir, interactive))) { say('Click "Sync now" to let this page read your folder again.'); return; }
+        note('info', `Sync (${interactive ? 'by you' : 'automatic'}): reading folder "${dir.name}"`);
         const listed = (await readDir(dir)).map((e) => ({ ...e, path: ownPath(e.path, dir.name) })).filter((e) => e.path); // only this person's files
         // only files Mock Tracker made: anything else stops the sync with a big warning, until renamed or skipped
         const { ok: all, strangers } = checkNames(listed);
         const unknown = strangers.filter((e) => !skipped.has(e.path));
         $('#strangers').hidden = !unknown.length;
+        note('info', `Sync: ${listed.length} file(s) are ${PROFILE}'s, ${all.length} made by Mock Tracker${strangers.length ? `, ${strangers.length} not (${skipped.size} skipped by you)` : ''}`);
         if (unknown.length) {
+          note('warn', 'Sync stopped: files Mock Tracker did not make: ' + unknown.slice(0, 20).map((e) => e.path).join(' | ') + (unknown.length > 20 ? ` …+${unknown.length - 20}` : ''));
           const ul = $('#strangerlist'); ul.textContent = '';
           for (const e of unknown.slice(0, 50)) ul.append(el('li', '', e.path));
           if (unknown.length > 50) ul.append(el('li', '', `…and ${unknown.length - 50} more`));
@@ -542,15 +561,17 @@ function renderReports() {
         const fresh = all.filter((e) => seen.get(e.path) !== `${e.file.size}:${e.file.lastModified}`);
         for (const e of fresh) seen.set(e.path, `${e.file.size}:${e.file.lastModified}`);
         const forDash = fresh.filter((e) => /\.(png|json)$/i.test(e.path)).map((e) => e.file);
-        if (forDash.length) await ingestFiles(forDash);
+        if (forDash.length) { note('info', `Dashboard: reading ${forDash.length} new or changed file(s)`); await ingestFiles(forDash); }
         // Drive: everything is checked against Drive's index (by content hash), so nothing is uploaded twice
         if (drive && (drive.connected || interactive || localStorage.getItem(pkey('mt-drive-ok')) || drive.kind === 'script')) {
           const r = await drive.sync(all, { interactive });
           const parts = [`${r.uploaded} new`, `${r.updated} updated`, `${r.skipped} already in Drive`];
           if (r.failed) parts.push(`${r.failed} failed (${r.errors[0]})`);
+          note(r.failed ? 'warn' : 'info', `Drive backup: ${parts.join(', ')}`);
+          for (const er of r.errors) note('error', 'Drive backup: ' + er);
           say(`Synced ${new Date().toLocaleTimeString()}: ${parts.join(' · ')}. ${drive.stats().files} files backed up.`);
         } else say(`Checked ${new Date().toLocaleTimeString()}: ${fresh.length} new or changed file(s) loaded.${drive ? ' Connect Google Drive to back them up.' : ''}`);
-      } catch (e) { say('Sync stopped: ' + (e?.message || e)); }
+      } catch (e) { note('error', 'Sync stopped: ' + (e?.stack || e?.message || e)); say('Sync stopped: ' + (e?.message || e)); }
       finally { syncing = false; }
     }
     // Is this the MockTracker folder (or a person's folder inside it)? Looks at the first level only.
@@ -568,7 +589,7 @@ function renderReports() {
     }
     async function pickFolder() { // always lets you choose again; a wrong folder is not remembered
       let dir; try { dir = await window.showDirectoryPicker({ id: 'mocktracker-' + (PROFILE || 'me').toLowerCase(), mode: 'read' }); } catch { return null; }
-      if (!(await looksLikeTracker(dir))) { say(`"${dir.name}" doesn't look like your MockTracker folder (it's in Downloads › MockTracker). Nothing was read. Click "Change folder" and choose again.`); $('#syncmsg').scrollIntoView({ behavior: 'smooth', block: 'center' }); return null; }
+      if (!(await looksLikeTracker(dir))) { note('warn', `Folder "${dir.name}" refused: not a MockTracker folder`); say(`"${dir.name}" doesn't look like your MockTracker folder (it's in Downloads › MockTracker). Nothing was read. Click "Change folder" and choose again.`); $('#syncmsg').scrollIntoView({ behavior: 'smooth', block: 'center' }); return null; }
       await idbSet('dir', dir); useFolder(dir); return dir;
     }
     $('#remember').addEventListener('click', async () => {
@@ -584,9 +605,13 @@ function renderReports() {
       const showFolder = () => { const u = drive.folderUrl(); if (u) { $('#drivelink').href = u; $('#drivelink').hidden = false; } };
       if (UPLOAD_URL) { // owner's Apps Script: nobody signs in to Google, files land in MockTracker/<name>/
         const { createScriptSync } = await import('./uploader.js');
-        drive = createScriptSync({ url: UPLOAD_URL, profile: PROFILE, code: currentCode(), onStatus: (st) => { if (st.state === 'syncing') say(`Backing up to Google Drive… ${st.done}/${st.total}`); } });
+        drive = createScriptSync({ url: UPLOAD_URL, profile: PROFILE, code: currentCode(), onStatus: (st) => {
+          if (st.state === 'syncing') say(`Backing up to Google Drive… ${st.done}/${st.total}`);
+          if (st.state === 'checked') note('info', `Drive backup: ${st.total} file(s) checked, ${st.have} already in Drive, ${st.total - st.have} to send`);
+          if (st.state === 'file') note(st.error ? 'error' : 'info', `Drive backup: ${st.path} → ${st.error || st.result}`);
+        } });
         $('#driveconnect').hidden = false; $('#driveconnect').disabled = true; $('#driveconnect').textContent = 'Google Drive: saving to ' + PROFILE + "'s folder";
-        drive.connect().then(showFolder).catch((e) => { $('#driveconnect').textContent = 'Google Drive not reachable'; say(e.message); });
+        drive.connect().then(() => { showFolder(); note('info', `Drive: connected as ${PROFILE}`); }).catch((e) => { note('error', 'Drive: could not connect: ' + e.message); $('#driveconnect').textContent = 'Google Drive not reachable'; say(e.message); });
       } else if (GOOGLE_CLIENT_ID) {
         const { createDriveSync } = await import('./drive.js');
         drive = createDriveSync({ clientId: GOOGLE_CLIENT_ID, profile: PROFILE, okKey: pkey('mt-drive-ok'), onStatus: (st) => { if (st.state === 'syncing') say(`Backing up to Google Drive… ${st.done}/${st.total}`); if (st.state === 'connected') { $('#driveconnect').textContent = 'Google Drive connected'; const u = drive.folderUrl(); if (u) { $('#drivelink').href = u; $('#drivelink').hidden = false; } } } });
@@ -598,6 +623,12 @@ function renderReports() {
       idbGet('dir').then((d) => { if (d && $('#autosync').checked) syncOnce(); });
     });
   }
+  renderLog();
+  $('#logcopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(actLog.join('\n')); $('#logcopy').textContent = 'Copied ✓'; setTimeout(() => { $('#logcopy').textContent = 'Copy log'; }, 2000); } catch { const r = document.createRange(); r.selectNodeContents($('#actlog')); getSelection().removeAllRanges(); getSelection().addRange(r); } });
+  $('#logsave').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([actLog.join('\r\n')], { type: 'text/plain' })); a.download = `mocktracker-log-${PROFILE}-${new Date().toISOString().slice(0, 10)}.txt`; a.click(); });
+  $('#logclear').addEventListener('click', () => { actLog = []; try { localStorage.removeItem(pkey('mt-actlog')); } catch { /* ignore */ } note('info', 'Log cleared'); });
+  window.addEventListener('error', (e) => note('error', 'Page error: ' + e.message));
+  window.addEventListener('unhandledrejection', (e) => note('error', 'Page error: ' + (e.reason?.message || e.reason)));
   $('#copybtn').addEventListener('click', async () => {
     if (!selected) return;
     const p = reportPrompt(selected);
@@ -623,7 +654,9 @@ function renderReports() {
         const ds = await store.getState();
         applyState(ds); applyState(local, true);
         if (local || ds) await saveLocal();
-        const { files } = await store.list();
+        note('info', 'Drive: asking what is stored…');
+        const { files, monthsSent } = await store.list();
+        note('info', `Drive: ${files.length} file(s) listed${monthsSent != null ? ` (${monthsSent} month(s) sent, the rest kept in this browser)` : ''}`);
         const wanted = files.filter((f) => /\.(png|json)$/i.test(f.path) && !/-answer\.(png|jpg)$/i.test(f.path));
         const onLaptop = await localPaths(); // the folder sync reads these itself
         const rest = wanted.filter((f) => !onLaptop.has(f.path));
@@ -632,6 +665,7 @@ function renderReports() {
         const isPicture = (f) => /\/Q[^/]+\.png$/.test(f.path);
         const now = await store.fetch(missing.filter((f) => !isPicture(f)), (d, n) => { $('#storemsg').textContent = `Loading ${PROFILE}'s history from Google Drive… ${d}/${n}`; });
         const got = [...kept.values(), ...now.values()];
+        note('info', `Drive load: ${onLaptop.size} on this laptop, ${kept.size} from this browser, ${now.size} downloaded, ${missing.filter(isPicture).length} picture(s) left for scrolling`);
         if (got.length) await ingestFiles(got);
         noteLazyPictures(missing.filter(isPicture));
         const parts = [`${wanted.length} file(s) in Drive`];
@@ -640,7 +674,7 @@ function renderReports() {
         parts.push(`${now.size} downloaded now`);
         if (lazyPics.size) parts.push(`${lazyPics.size} picture(s) load as you scroll`);
         $('#storemsg').textContent = `${PROFILE}'s history comes from Google Drive: ${parts.join(', ')}.`;
-      } catch (e) { applyState(local, true); $('#storemsg').textContent = `Google Drive could not be reached (${e.message}). Showing what this browser kept; try reloading.`; }
+      } catch (e) { note('error', 'Drive load failed: ' + (e?.message || e)); applyState(local, true); $('#storemsg').textContent = `Google Drive could not be reached (${e.message}). Showing what this browser kept; try reloading.`; }
       render(); return;
     }
     const [d, u, s] = await Promise.all([use('db'), use('user'), use('sample')]);

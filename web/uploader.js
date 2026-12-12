@@ -28,6 +28,7 @@ export function createScriptSync({ url, profile, code, onStatus = () => {} }) {
         Object.assign(have, j.have || {}); folder = j.folderUrl || folder; ok = true;
       }
       const todo = entries.filter((e) => !have[e.path]); res.skipped = entries.length - todo.length;
+      onStatus({ state: 'checked', total: entries.length, have: res.skipped });
       // bundles of up to 10 files / ~6 MB: the Drive log is written once per bundle
       let n = 0;
       for (let i = 0; i < todo.length;) {
@@ -38,9 +39,10 @@ export function createScriptSync({ url, profile, code, onStatus = () => {} }) {
           const j = await post({ action: 'put', files });
           for (const e of batch) {
             const r = j.results?.[e.path] || {};
+            onStatus({ state: 'file', path: e.path, result: r.result || 'new', error: r.error || null });
             if (r.error) { res.failed++; res.errors.push(`${e.path}: ${r.error}`); } else if (r.result === 'updated') res.updated++; else if (r.result === 'skipped') res.skipped++; else res.uploaded++;
           }
-        } catch (err) { res.failed += batch.length; res.errors.push(`${batch[0].path}: ${err.message}`); if (/passcode/.test(err.message)) break; }
+        } catch (err) { for (const e of batch) onStatus({ state: 'file', path: e.path, error: err.message }); res.failed += batch.length; res.errors.push(`${batch[0].path}: ${err.message}`); if (/passcode/.test(err.message)) break; }
         n += batch.length; onStatus({ state: 'syncing', done: n, total: todo.length });
       }
       known = res.skipped + res.uploaded + res.updated;

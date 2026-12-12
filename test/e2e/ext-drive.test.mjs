@@ -52,6 +52,8 @@ test("extension: chosen person + passcode, recordings go to that person's Drive 
   const inDrive = gas.files().filter((f) => f.startsWith('/MockTracker/Siddhi/2') && f.endsWith('.png'));
   assert.ok(inDrive.length >= 1, gas.files().join('\n'));
   assert.ok(puts >= 1 && puts <= 2, 'bundled: ' + puts);
+  const elog = (await sw.evaluate(async () => (await chrome.storage.local.get('log')).log || [])).map((e) => e.msg).join('\n');
+  assert.match(elog, /Drive backup waiting \(Drive answered 503\)/); assert.match(elog, /Sent \d+ file\(s\) to Siddhi's Google Drive/);
   assert.ok(!gas.files().some((f) => f.startsWith('/MockTracker/Tushar/2')), "nothing in Tushar's folder");
   // the recording says who made it
   const sec = gas.files().find((f) => /_[0-9a-f]{8}\.png$/.test(f));

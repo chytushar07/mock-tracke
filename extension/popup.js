@@ -37,4 +37,10 @@ $('dsave').onclick = async () => {
   const r = await chrome.runtime.sendMessage({ type: 'driveSetup', person: $('dperson').value, code: $('dcode').value });
   if (r?.ok) { formOpen = false; $('dcode').value = ''; refresh(); } else $('drivestate').textContent = (r?.error || 'Could not reach Google Drive') + '. Try again.';
 };
+$('copylog').onclick = async () => {
+  const r = await chrome.runtime.sendMessage({ type: 'fullLog' });
+  const text = [`Mock Tracker ${r.version} · Drive: ${r.drive.person || 'off'}, ${r.drive.waiting} waiting${r.drive.last?.error ? ', last error ' + r.drive.last.error : ''}`, ...r.log.map((e) => `${e.at} ${(e.level || 'info').toUpperCase()} [${e.kind || ''}] ${e.msg}`)].join('\n');
+  try { await navigator.clipboard.writeText(text); $('copylog').textContent = `Copied ${r.log.length} lines ✓`; } catch { $('copylog').textContent = 'Could not copy'; }
+  setTimeout(() => { $('copylog').textContent = 'Copy full log (to send to Claude)'; }, 2500);
+};
 refresh(); setInterval(refresh, 1500);

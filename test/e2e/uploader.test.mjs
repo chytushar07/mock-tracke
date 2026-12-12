@@ -73,6 +73,9 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   await page.click('#remember');
   await page.waitForFunction(() => /^Synced/.test(document.querySelector('#syncmsg').textContent), null, { timeout: 20000 });
   assert.match(await page.textContent('#syncmsg'), /3 new · 0 updated · 0 already in Drive/);
+  const lg = await page.textContent('#actlog');
+  assert.match(lg, /Page opened as Tushar/); assert.match(lg, /Sync \(by you\): reading folder "MockTracker"/);
+  assert.match(lg, /Drive backup: 3 file\(s\) checked, 0 already in Drive, 3 to send/); assert.match(lg, /\/Q1\.png → new/);
   assert.deepEqual(gas.files().filter((f) => !/bin-seen/.test(f)), [`/MockTracker/Tushar/${S}.png`, `/MockTracker/Tushar/${S}/Q1.png`, `/MockTracker/Tushar/${S}/index.html`, `/MockTracker/Tushar/index/${S.slice(0, 7).replace('/', '-')}.json`, '/MockTracker/Tushar/index/revs.json'].sort());
   // again: nothing is sent twice
   const before = posts; const m1 = await page.textContent('#syncmsg');

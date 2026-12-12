@@ -87,6 +87,11 @@ img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transp
   </div>
   <progress id="prog" value="0" max="1" hidden></progress>
   <p id="progmsg" aria-live="polite"></p><p id="labelmsg" class="muted" aria-live="polite"></p><p id="storemsg" class="muted"></p>
+  <details id="logbox" style="margin-top:6px"><summary class="muted">Activity log <span id="actcount"></span></summary>
+    <p class="muted" style="font-size:13px;margin:4px 0">Every Drive load, folder check and upload, with errors. If something isn't working, click Copy and send it to Claude.</p>
+    <div class="reprow"><button id="logcopy" type="button">Copy log</button><button id="logsave" type="button">Download log</button><button id="logclear" type="button">Clear</button></div>
+    <pre id="actlog" style="white-space:pre-wrap;font-size:12px;max-height:320px;overflow:auto;background:var(--line);padding:8px;border-radius:8px"></pre>
+  </details>
 </div></section>
 
 <style>
