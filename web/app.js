@@ -9,7 +9,7 @@ const pct = (x) => (x == null ? '–' : Math.round(x * 100) + '%');
 const mmss = (ms) => { const s = Math.round((ms || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const LETTER = 'ABCDEF';
 const ansText = (v) => (v == null || v === '' ? '—' : typeof v === 'number' ? (LETTER[v] ?? String(v)) : String(v));
-const PATTERN = { second_guess: 'Changed away from the right answer', rush: 'Rushed and wrong', sink: 'Time sink (>2.5× median)', lucky: 'Fast lucky guess', unattempted: 'Skipped' };
+const PATTERN = { second_guess: 'Changed a right answer to a wrong one', rush: 'Answered too fast and got it wrong', sink: 'Took far longer than usual', lucky: 'Very fast and right (possibly a guess)', unattempted: 'Left unanswered' };
 
 // ---------- who is using the dashboard: friends share one Google + one Claude account, so each name keeps its own space ----------
 import { currentProfile, currentCode, askProfile, logout, PROFILES } from './profiles.js';
@@ -454,21 +454,24 @@ function renderScores() {
   if (document.activeElement !== $('#sc-target')) $('#sc-target').value = target;
   const live = H.liveScores(); const p = projection(live, target);
   const proj = $('#sc-proj'); proj.textContent = '';
-  if (!p) proj.append(live.length ? 'Only other providers\' mocks so far. The projection uses official practice exams only, because only they are scored on the real scale.' : 'Add your mock scores below. Official practice exams set the projection; other mocks are shown but not counted.');
+  const official = 'Your expected exam score is worked out from official GMAT practice exams only, because only those are scored like the real exam.';
+  if (!p) proj.append(live.length ? `No official GMAT practice exam yet. ${official} Tests from other companies are shown on the chart but not used.` : `Type in the score from each full practice test you take. ${official} Tests from other companies are shown on the chart but not used.`);
   else {
     const last = Math.min(3, p.n);
-    proj.append('Projected ', el('b', null, p.projected), ` (${p.low === p.high ? 'from' : `range ${p.low}–${p.high}, mean of`} your last ${last} official mock${last > 1 ? 's' : ''}). `);
-    proj.append(el('br'), p.gap > 0 ? `${p.gap} points below your ${target} target` : `At or above your ${target} target`);
-    if (p.n > 1) proj.append(`, ${p.trendPerMock >= 0 ? '+' : ''}${p.trendPerMock} per mock lately`);
-    proj.append('.');
-    if (p.weakest) proj.append(` Weakest section in your latest full report: ${SEC_NAME[p.weakest]}. All three count equally, so it caps your total.`);
-    if (p.other) proj.append(el('span', 'muted', ` ${p.other} other-provider mock(s) shown as hollow dots, not counted.`));
+    proj.append('Expected exam score: ', el('b', null, p.projected));
+    proj.append(el('br'), last === 1 ? 'This is based on your only official practice exam so far.' : `This is the average of your last ${last} official practice exams, which scored between ${p.low} and ${p.high}.`);
+    proj.append(el('br'), p.gap > 0 ? `That is ${p.gap} points below your target of ${target}.` : `That meets your target of ${target}.`);
+    if (p.n > 1) proj.append(` Recently your score has ${p.trendPerMock > 0 ? `gone up about ${p.trendPerMock}` : p.trendPerMock < 0 ? `gone down about ${-p.trendPerMock}` : 'stayed about the same,'}${p.trendPerMock ? ' points per test.' : ''}`);
+    if (p.weakest) proj.append(el('br'), `Your lowest section in your latest full score report was ${SEC_NAME[p.weakest]}. All three sections count equally, so this one is holding your total down.`);
+    if (p.other) proj.append(el('br'), el('span', 'muted', `${p.other} test${p.other > 1 ? 's' : ''} from another company ${p.other > 1 ? 'are' : 'is'} shown as ${p.other > 1 ? 'hollow dots' : 'a hollow dot'} and not used.`));
   }
+  $('.sc-fig').hidden = !live.length;
+  if (!live.length) $('#sc-add').open = true;
   const list = $('#sc-list'); list.textContent = '';
   for (const sc of live.slice().reverse()) {
     const row = el('div');
     const secs = ['q', 'v', 'di'].filter((k) => Number.isInteger(sc[k])).map((k) => `${SEC_NAME[k]} ${sc[k]}`).join(' · ');
-    row.append(el('span', null, `${sc.date} · ${sc.kind === 'official' ? 'Official' : 'Other'}${sc.provider ? ' (' + sc.provider + ')' : ''} · ${sc.total}${secs ? ' · ' + secs : ''}`));
+    row.append(el('span', null, `${sc.date} · ${sc.kind === 'official' ? 'Official GMAT practice exam' : 'Other company'}${sc.provider ? ' (' + sc.provider + ')' : ''} · total ${sc.total}${secs ? ' · ' + secs : ''}`));
     const del = el('button', null, 'Delete'); del.type = 'button'; del.onclick = async () => { H.removeScore(sc.id); await saveScores(); renderScores(); };
     row.append(del); list.append(row);
   }
@@ -502,16 +505,17 @@ function renderTiming() {
   const t = timing(rows); const box = $('#timing'); box.textContent = '';
   const oneExam = new Set(Object.keys(t).map((k) => k.split('|')[0])).size <= 1;
   const keys = Object.keys(t).filter((k) => t[k].n >= 5).sort((a, b) => t[b].n - t[a].n);
-  if (!keys.length) { box.append(el('p', 'muted', 'Timing appears after a few recorded questions.')); return; }
+  if (!keys.length) { box.append(el('p', 'muted', 'This appears after you have done a few questions.')); return; }
   for (const k of keys) {
     const v = t[k]; const [ex, sec] = k.split('|');
-    const d = el('div', 'tm'); d.append(el('h3', null, `${oneExam ? '' : ex + ' '}${sec === 'na' ? 'Other' : sec} · ${v.n} questions`));
+    const d = el('div', 'tm'); d.append(el('h3', null, `${oneExam ? '' : ex + ' '}${sec === 'na' ? 'Other' : sec} (${v.n} questions)`));
     const ul = el('ul'); const li = (text, flag) => { const e = el('li', flag ? 'flag' : null, text); ul.append(e); };
-    li(`Median ${mmss(v.medianS * 1000)} per question${v.paceS ? ` vs pace ${mmss(v.paceS * 1000)}` : ''}`, v.paceS && v.medianS > v.paceS);
-    if (v.overPace != null) li(`${pct(v.overPace)} took over 1.5× pace`, v.overPace > 0.15);
-    if (v.fastAcc != null || v.slowAcc != null) li(`Right at or under pace: ${pct(v.fastAcc)} · over 1.5× pace: ${pct(v.slowAcc)}${v.slowAcc != null && v.fastAcc != null && v.slowAcc < v.fastAcc ? ' (long questions pay off less: guess and move on sooner)' : ''}`, v.slowAcc != null && v.fastAcc != null && v.slowAcc < v.fastAcc);
-    if (v.sinks) li(`${v.sinks} time sink(s) (over 2.5× your median), ${pct(v.sinkAcc)} right`, v.sinkAcc != null && v.sinkAcc < 0.5);
-    if (v.endAcc != null && v.restAcc != null) li(`Last 5 questions of a section: ${pct(v.endAcc)} right vs ${pct(v.restAcc)} earlier`, v.endAcc < v.restAcc - 0.1);
+    const P = v.paceS;
+    li(`Your typical time per question: ${mmss(v.medianS * 1000)}${P ? ` (the real exam allows about ${mmss(P * 1000)})` : ''}.`, P && v.medianS > P);
+    if (v.overPace != null) li(`Questions where you took more than ${mmss(1.5 * P * 1000)}, well over the exam's time: ${pct(v.overPace)}.`, v.overPace > 0.15);
+    if (v.fastAcc != null) li(`Right when you answered within the exam's time per question: ${pct(v.fastAcc)}.${v.slowAcc != null ? ` Right when you took more than ${mmss(1.5 * P * 1000)}: ${pct(v.slowAcc)}.` : ''}${v.slowAcc != null && v.slowAcc < v.fastAcc ? ' Taking longer did not help, so when you are stuck, guess and move on sooner.' : ''}`, v.slowAcc != null && v.slowAcc < v.fastAcc);
+    if (v.sinks) { const right = Math.round((v.sinkAcc ?? 0) * v.sinks); li(`${v.sinks} question${v.sinks > 1 ? 's' : ''} took far longer than your usual time (over ${mmss(2.5 * v.medianS * 1000)}). You got ${right} of ${v.sinks} right.`, v.sinkAcc != null && v.sinkAcc < 0.5); }
+    if (v.endAcc != null && v.restAcc != null) li(`Right in the last 5 questions of a section: ${pct(v.endAcc)}, compared with ${pct(v.restAcc)} earlier.${v.endAcc < v.restAcc - 0.1 ? ' A drop at the end usually means you were rushing.' : ''}`, v.endAcc < v.restAcc - 0.1);
     d.append(ul); box.append(d);
   }
 }
@@ -542,7 +546,7 @@ function renderTopics(agg = lastAgg) {
     const name = el('td', null, r.topic); if (r.lowData) name.append(el('span', 'low', ' few questions'));
     tr.append(el('td', null, r.sec), name, el('td', 'num', r.n), el('td', 'num', pct(r.accuracy)), el('td', 'num', pct(r.smoothed)), el('td', 'num', mmss(r.avgTimeS * 1000)));
     const c = r.c; const wtd = el('td');
-    if (c.wrong) { const w = el('span', 'why'); for (const kind of ['concept', 'time', 'careless']) if (c[kind]) { const seg = el('i', 'c-' + kind); seg.style.width = (c[kind] / c.wrong) * 100 + '%'; w.append(seg); } w.title = `${c.wrong} wrong or skipped: ${c.concept} didn't know, ${c.time} time, ${c.careless} changed away from the right answer`; wtd.append(w); }
+    if (c.wrong) { const w = el('span', 'why'); for (const kind of ['concept', 'time', 'careless']) if (c[kind]) { const seg = el('i', 'c-' + kind); seg.style.width = (c[kind] / c.wrong) * 100 + '%'; w.append(seg); } w.title = `${c.wrong} wrong or left unanswered: ${c.concept} didn't know how to solve, ${c.time} ran out of time or rushed, ${c.careless} changed a right answer to a wrong one`; wtd.append(w); }
     tr.append(wtd);
     const bar = el('td'); const b = el('i', 'bar'); b.style.width = (r.priority / maxP) * 100 + '%'; bar.append(b); bar.title = `≈${r.priority} marks lost`; tr.append(bar);
     tb.append(tr);
@@ -563,7 +567,7 @@ function renderTrend(agg) {
     const W = s.clientWidth, Hh = s.clientHeight; if (!W) return;
     const series = {}; for (const [k, v] of Object.entries(agg.trend)) { const [ex, wk] = k.split('|'); if (v.accuracy == null) continue; (series[ex] ||= []).push([wk, v.accuracy, v.n]); }
     const weeks = [...new Set(Object.values(series).flat().map((p) => p[0]))].sort();
-    if (weeks.length < 2) { s.innerHTML = `<text x="16" y="40" class="axis">The trend appears after two weeks of mocks with answer keys.</text>`; return; }
+    if (weeks.length < 2) { s.innerHTML = `<text x="16" y="40" class="axis">This chart appears once you have practised in two different weeks.</text>`; return; }
     const x = (w) => 40 + (weeks.indexOf(w) / (weeks.length - 1)) * (W - 60), y = (a) => 16 + (1 - a) * (Hh - 44);
     let out = [0, 0.25, 0.5, 0.75, 1].map((a) => `<line x1="40" x2="${W - 20}" y1="${y(a)}" y2="${y(a)}" class="grid"/><text x="34" y="${y(a) + 4}" class="axis" text-anchor="end">${a * 100}%</text>`).join('');
     const colors = { CAT: 'var(--ink)', GMAT: 'var(--omr)', OTHER: 'var(--muted)' };
@@ -648,14 +652,14 @@ function renderReports() {
     const sc = { id: (crypto.randomUUID?.() || String(Date.now()) + Math.random()), date: $('#sc-date').value, kind: $('#sc-kind').value, total: num('#sc-total'), q: num('#sc-q'), v: num('#sc-v'), di: num('#sc-di'), at: new Date().toISOString() };
     const prov = $('#sc-provider').value.trim(); if (prov) sc.provider = prov.slice(0, 60);
     for (const k of ['q', 'v', 'di']) if (sc[k] === undefined) delete sc[k];
-    const chk = validScore(sc); if (!chk.ok) { $('#sc-err').textContent = 'Not added: ' + chk.errors.join('; ') + '.'; return; }
+    const chk = validScore(sc); if (!chk.ok) { $('#sc-err').textContent = 'Not saved. ' + chk.errors.map((x) => x[0].toUpperCase() + x.slice(1)).join('. ') + '.'; return; }
     $('#sc-err').textContent = ''; H.setScore(sc); await saveScores();
     for (const id of ['#sc-total', '#sc-q', '#sc-v', '#sc-di', '#sc-provider']) $(id).value = '';
     note('info', `Score added: ${sc.date} ${sc.kind} ${sc.total}`); renderScores();
   });
   $('#sc-target').addEventListener('change', async () => {
     const v = Number($('#sc-target').value);
-    if (!isTotal(v)) { $('#sc-err').textContent = 'Target must be a real GMAT score: 205–805, ending in 5.'; $('#sc-target').value = H.target ?? DEFAULT_TARGET; return; }
+    if (!isTotal(v)) { $('#sc-err').textContent = 'The target must be a real GMAT score: between 205 and 805, ending in 5 (for example 745).'; $('#sc-target').value = H.target ?? DEFAULT_TARGET; return; }
     $('#sc-err').textContent = ''; H.target = v; H.targetAt = new Date().toISOString(); await saveScores(); renderScores();
   });
   // ---- remembered folder + auto-sync (GitHub Pages in Chrome/Edge; not possible inside the claude.ai frame) ----

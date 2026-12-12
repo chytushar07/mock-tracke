@@ -151,23 +151,23 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
 </style>
 <section class="band" id="scoreband" style="padding-bottom:0"><div class="wrap two">
   <div class="paper">
-    <div class="reprow"><h2 style="margin-right:auto">Score line</h2><label class="muted" for="sc-target">Target</label><input id="sc-target" type="number" min="205" max="805" step="10" value="745" aria-label="Target score"></div>
+    <div class="reprow"><h2 style="margin-right:auto">Your practice test scores</h2><label class="muted" for="sc-target">Target score</label><input id="sc-target" type="number" min="205" max="805" step="10" value="745" aria-label="Target score"></div>
     <p id="sc-proj" class="sc-proj"></p>
     <div class="fig sc-fig"><svg id="sc-chart" role="img" aria-label="Mock scores over time"></svg></div>
-    <details id="sc-add"><summary>Add a mock score</summary>
+    <details id="sc-add"><summary>+ Add a practice test score</summary>
       <form id="sc-form" class="sc-form" autocomplete="off" novalidate>
         <label>Date<input id="sc-date" type="date" required></label>
-        <label>Mock<select id="sc-kind"><option value="official">Official practice exam (GMAC)</option><option value="other">Other provider</option></select></label>
-        <label>Provider<input id="sc-provider" type="text" placeholder="e.g. Official Exam 3"></label>
-        <label>Total<input id="sc-total" type="number" min="205" max="805" step="10" required placeholder="655"></label>
+        <label>Type of test<select id="sc-kind"><option value="official">Official GMAT practice exam</option><option value="other">From another company</option></select></label>
+        <label>Name (optional)<input id="sc-provider" type="text" placeholder="e.g. Official Exam 3"></label>
+        <label>Total score<input id="sc-total" type="number" min="205" max="805" step="10" required placeholder="655"></label>
         <label>Quant<input id="sc-q" type="number" min="60" max="90" placeholder="60–90"></label>
         <label>Verbal<input id="sc-v" type="number" min="60" max="90" placeholder="60–90"></label>
         <label>Data Insights<input id="sc-di" type="number" min="60" max="90" placeholder="60–90"></label>
-        <button type="submit" class="primary">Add score</button>
+        <button type="submit" class="primary">Save score</button>
       </form><p id="sc-err" class="err" aria-live="polite"></p></details>
     <div id="sc-list" class="sc-list"></div>
   </div>
-  <div class="paper"><h2>Timing</h2><p class="muted" style="font-size:13px">GMAT pace: 45 minutes per section (Quant ≈2:09, Verbal ≈1:57, Data Insights 2:15 per question).</p><div id="timing"></div></div>
+  <div class="paper"><h2>Time per question</h2><p class="muted" style="font-size:13px">The real GMAT gives you 45 minutes per section. That is about 2:09 per question in Quant, 1:57 in Verbal and 2:15 in Data Insights.</p><div id="timing"></div></div>
 </div></section>
 <section class="band" id="bankband" style="padding-bottom:0"><div class="wrap paper">
   <div class="reprow"><h2 style="margin-right:auto">Question bank</h2><span id="bank-count" class="muted"></span></div>
@@ -229,16 +229,16 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 6px;b
 .edit{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:13px}
 </style>
 <section class="band" style="padding-top:0"><div class="wrap two">
-  <div class="paper"><h2>Topics costing you the most marks</h2><p class="muted" style="font-size:13px">"Adjusted" evens out topics with only a few questions. Why wrong: <span class="why-key"><i class="c-concept"></i>didn't know</span> <span class="why-key"><i class="c-time"></i>time</span> <span class="why-key"><i class="c-careless"></i>changed away from the right answer</span></p>
+  <div class="paper"><h2>Topics costing you the most marks</h2><p class="muted" style="font-size:13px">"Right" is the share you got right. "Adjusted" is the same figure evened out for topics where you have done only a few questions, so one lucky or unlucky question does not distort it. "Marks lost" is roughly how many questions the topic has cost you. Why wrong: <span class="why-key"><i class="c-concept"></i>didn't know how to solve it</span> <span class="why-key"><i class="c-time"></i>ran out of time or rushed</span> <span class="why-key"><i class="c-careless"></i>changed a right answer to a wrong one</span></p>
     <div class="tfilt"><input id="t-q" type="search" placeholder="Filter topics" aria-label="Filter topics"><select id="t-sec" aria-label="Section"></select>
       <select id="t-why" aria-label="Main reason wrong"><option value="">Any reason wrong</option><option value="concept">Mostly didn't know</option><option value="time">Mostly time</option><option value="careless">Mostly changed away</option></select>
       <label><input id="t-few" type="checkbox"> Hide topics with few questions</label><span id="t-count" class="muted"></span></div>
     <div class="scroll"><table id="topics" class="stack"><thead><tr><th data-sort="sec">Section</th><th data-sort="topic">Topic</th><th class="num" data-sort="n">Qs</th><th class="num" data-sort="accuracy">Right</th><th class="num" data-sort="smoothed">Adjusted</th><th class="num" data-sort="avgTimeS">Avg time</th><th data-sort="wrong">Why wrong</th><th data-sort="priority">Marks lost</th></tr></thead><tbody></tbody></table></div>
     <p id="topics-empty" class="muted" hidden>Topics appear once questions are classified.</p></div>
   <div style="display:grid;gap:24px;align-content:start">
-    <div class="paper"><h2>Error patterns</h2><div id="patterns"></div></div>
+    <div class="paper"><h2>Common mistakes</h2><div id="patterns"></div></div>
     <div class="paper" id="healthbox"><h2>Problems in your recordings</h2><div id="health"></div><p id="healthmsg" class="muted" style="font-size:14px" aria-live="polite"></p></div>
-    <div class="paper"><h2>Weekly accuracy</h2><div class="fig"><svg id="trend" role="img" aria-label="Weekly accuracy by exam"></svg></div></div>
+    <div class="paper"><h2>Share right, week by week</h2><div class="fig"><svg id="trend" role="img" aria-label="Weekly accuracy by exam"></svg></div></div>
   </div>
 </div></section>
 </main>

@@ -13,12 +13,12 @@ export const snapTotal = (x) => Math.min(805, Math.max(205, Math.round((x - 5) /
 export function validScore(s) {
   const errors = [];
   if (!s || typeof s !== 'object') return { ok: false, errors: ['no score'] };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s.date || '')) || isNaN(Date.parse(s.date))) errors.push('date must be YYYY-MM-DD');
-  if (s.kind !== 'official' && s.kind !== 'other') errors.push('kind must be official or other');
-  if (!isTotal(s.total)) errors.push('total must be 205–805 and end in 5');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s.date || '')) || isNaN(Date.parse(s.date))) errors.push('the date is missing or not valid');
+  if (s.kind !== 'official' && s.kind !== 'other') errors.push('choose the type of test');
+  if (!isTotal(s.total)) errors.push('the total score must be between 205 and 805 and end in 5 (for example 655)');
   for (const k of Object.keys(SECTIONS)) {
     if (s[k] == null || s[k] === '') continue;
-    if (!Number.isInteger(s[k]) || s[k] < 60 || s[k] > 90) errors.push(`${SECTIONS[k]} must be a whole number 60–90`);
+    if (!Number.isInteger(s[k]) || s[k] < 60 || s[k] > 90) errors.push(`the ${SECTIONS[k]} score must be a whole number between 60 and 90`);
   }
   return { ok: errors.length === 0, errors };
 }

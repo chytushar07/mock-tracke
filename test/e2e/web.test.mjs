@@ -59,7 +59,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   assert.ok(await page.locator('#trend polyline').count() >= 2);
   // score dashboard (SPEC §10): timing per section, why-wrong bars, typed-in scores
   assert.ok(await page.locator('#timing .tm').count() >= 3, 'timing per section');
-  assert.match(await page.textContent('#timing'), /vs pace 2:09/);
+  assert.match(await page.textContent('#timing'), /allows about 2:09/);
   assert.ok(await page.locator('#topics tbody .why').count() > 0, 'why-wrong bars');
   // topics table: filter and sort
   await page.selectOption('#t-sec', 'GMAT Quant');
@@ -83,17 +83,17 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
     await page.waitForFunction((n) => document.querySelectorAll('#sc-list > div').length > n || document.querySelector('#sc-err').textContent, before);
   };
   await addScore('2026-11-01', 'official', 850);
-  assert.match(await page.textContent('#sc-err'), /205–805/, 'an impossible score is refused');
+  assert.match(await page.textContent('#sc-err'), /between 205 and 805/, 'an impossible score is refused');
   await addScore('2026-11-01', 'official', 645); await addScore('2026-11-15', 'official', 665, 84, 80, 79); await addScore('2026-12-01', 'official', 685);
   await addScore('2026-12-05', 'other', 805);
   const proj = await page.textContent('#sc-proj');
-  assert.match(proj, /Projected 665/); assert.match(proj, /80 points below your 745 target/); assert.match(proj, /\+20 per mock/); assert.match(proj, /Data Insights/); assert.match(proj, /1 other-provider/);
+  assert.match(proj, /Expected exam score: 665/); assert.match(proj, /80 points below your target of 745/); assert.match(proj, /gone up about 20 points per test/); assert.match(proj, /Data Insights/); assert.match(proj, /1 test from another company/);
   assert.equal(await page.locator('#sc-chart circle').count(), 4); assert.equal(await page.locator('#sc-chart polyline').count(), 1);
   await page.fill('#sc-target', '755'); await page.dispatchEvent('#sc-target', 'change');
-  await page.waitForFunction(() => /90 points below your 755 target/.test(document.querySelector('#sc-proj').textContent));
+  await page.waitForFunction(() => /90 points below your target of 755/.test(document.querySelector('#sc-proj').textContent));
   await page.locator('#sc-list button', { hasText: 'Delete' }).first().click();
   await page.waitForFunction(() => document.querySelectorAll('#sc-list > div').length === 3);
-  assert.doesNotMatch(await page.textContent('#sc-proj'), /other-provider/, 'deleted the newest (other) score');
+  assert.doesNotMatch(await page.textContent('#sc-proj'), /another company/, 'deleted the newest (other) score');
   await page.screenshot({ path: path.join(os.tmpdir(), 'mt-web.png'), fullPage: true });
   await page.setViewportSize({ width: 380, height: 800 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
@@ -154,8 +154,8 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   // after a reload she is still remembered; switching user asks again and Tushar does not see her labels
   await page.reload(); await page.waitForSelector('#whoami:not([hidden])');
   assert.equal(await page.isVisible('#who'), false, 'remembered after reload');
-  await page.waitForFunction(() => /Projected 665/.test(document.querySelector('#sc-proj')?.textContent || ''), null, { timeout: 30000 });
-  assert.match(await page.textContent('#sc-proj'), /755 target/, 'scores and target survive a reload');
+  await page.waitForFunction(() => /Expected exam score: 665/.test(document.querySelector('#sc-proj')?.textContent || ''), null, { timeout: 30000 });
+  assert.match(await page.textContent('#sc-proj'), /target of 755/, 'scores and target survive a reload');
   await page.click('#whoami button'); await page.waitForSelector('#who:not([hidden])');
   await page.click('.who-name:text("Tushar")'); await page.fill('#who-code', '0705'); await page.click('#who-form button[type=submit]');
   await page.waitForSelector('#who', { state: 'hidden' });
