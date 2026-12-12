@@ -29,3 +29,9 @@ test('isNoise: the tracker page, blank frames and an unanswered open tab are not
   assert.ok(!History.isNoise({ meta: { exam: 'CAT', platform: 'mock.example' }, questions: [{}, {}, {}], events: ev([1]) }), 'three questions, none answered (a real mock read-through): kept');
   assert.ok(!History.isNoise({ meta: { exam: 'GMAT', platform: 'gmatclub.com', endReason: 'manual' }, questions: [{}], events: ev([1]) }), 'stopped by hand: kept');
 });
+
+test('tidy also fixes sessions saved before the fix (no title or tags kept, only the subtopic)', () => {
+  const h = History.fromJSON({ sessions: [{ sid: 'a', meta: { sid: 'a', section: 'na', startUtc: '2026-12-11T10:00:00Z' }, level: 'full', questions: [{ i: 0, subtopic: 'Comparisons' }, { i: 1, subtopic: 'Modifiers' }], metrics: [], events: [] }] });
+  const r = h.byId.get('a');
+  assert.equal(r.meta.section, 'Verbal'); assert.deepEqual(r.questions.map((q) => q.topic), ['Sentence Correction', 'Sentence Correction']);
+});

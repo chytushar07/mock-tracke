@@ -82,6 +82,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   await page.fill('#f-q', 'zzzz-no-such-text'); await page.waitForTimeout(400);
   assert.match(await page.textContent('#bank-sum'), /No questions match/); await page.fill('#f-q', ''); await page.waitForTimeout(400);
   // ask-for-a-change box: needs text first
+  await page.evaluate(() => { document.querySelector('#settings details').open = true; }); // feedback lives under Settings & help
   await page.click('#fb-send'); assert.match(await page.textContent('#fb-msg'), /Write what you want/);
   // API-key mode (GitHub Pages): mock api.anthropic.com
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -94,7 +95,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
     const text = isLabel ? '[]' : isKey ? JSON.stringify(fps.map((fp, k) => ({ fp, claudeAnswer: 0, verdict: k === 0 ? 'disagree' : 'agree', confidence: 0.95, note: 'test' }))) : '## Headline\nYou lose most marks on **Data Sufficiency**.\n- Drill 1\n===\nSummary for memory.';
     await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ content: [{ type: 'text', text }] }) });
   });
-  await page.click('#aibox summary'); await page.fill('#keyin', 'sk-ant-test'); await page.click('#keysave');
+  await page.evaluate(() => { document.querySelector('#settings details').open = true; }); await page.fill('#keyin', 'sk-ant-test'); await page.click('#keysave');
   assert.equal(await page.isDisabled('#reportbtn'), false);
   await page.click('#reportbtn');
   await page.waitForFunction(() => /Headline/.test(document.querySelector('#report').textContent), null, { timeout: 10000 });

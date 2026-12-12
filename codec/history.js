@@ -114,7 +114,7 @@ export class History {
       const suffix = String(q.title || '').split(' : ').pop();
       const hit = TYPES.find(([re]) => re.test(q.topic || '') ) || (q.title && q.title.includes(' : ') && TYPES.find(([re]) => re.test(suffix)));
       if (hit) { if (!q.topic || /^\(?(SC|CR|RC|PS|DS)\)?$/.test(q.topic)) q.topic = hit[1]; sec = hit[2]; }
-      else if (!q.topic && (q.tags || []).filter((t) => SC_TAGS.test(t)).length >= 1 && !(q.tags || []).some((t) => /Arithmetic|Algebra|Geometry|Number|Statistics|Probability|Inequal|Exponent|Percent|Rates|Combinations/.test(t))) { q.topic = 'Sentence Correction'; sec = 'Verbal'; }
+      else if (!q.topic && [...(q.tags || []), ...(q.subtopic ? [q.subtopic] : [])].filter((t) => SC_TAGS.test(t)).length >= 1 && ![...(q.tags || []), q.subtopic || ''].some((t) => /Arithmetic|Algebra|Geometry|Number|Statistics|Probability|Inequal|Exponent|Percent|Rates|Combinations/.test(t))) { q.topic = 'Sentence Correction'; sec = 'Verbal'; }
       if (sec) { q.section = q.section || sec; votes[sec] = (votes[sec] || 0) + 1; }
     }
     if (!rec.meta.section || rec.meta.section === 'na') {
@@ -257,7 +257,7 @@ export class History {
   toJSON() { return { v: 1, sessions: [...this.byId.values()], labels: [...this.labels.entries()], pending: [...this.pending.entries()], reports: this.reports, verdicts: [...this.verdicts.entries()] }; }
   static fromJSON(o) {
     const h = new History(); if (!o) return h;
-    for (const r of o.sessions || []) h.byId.set(r.meta.sid, r);
+    for (const r of o.sessions || []) h.byId.set(r.meta.sid, History.tidy(r)); // saved before a fix: tidy again
     h.labels = new Map(o.labels || []); h.pending = new Map(o.pending || []); h.reports = o.reports || []; h.verdicts = new Map(o.verdicts || []);
     return h;
   }

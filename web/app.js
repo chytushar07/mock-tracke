@@ -100,7 +100,7 @@ async function loadAll() {
   const state = { sessions: [], labels: [], pending: [], reports: [], verdicts: [] };
   for (const d of snap.docs) {
     const id = d.id || d.ref?.id || ''; const v = d.data();
-    if (id.startsWith('s_')) state.sessions.push(v);
+    if (id.startsWith('s_')) { if (!History.isNoise(v)) state.sessions.push(v); } // junk saved before the filter existed stays out
     else if (id.startsWith('l_')) { labelBuckets.set(id.slice(2), { ...(v.m || {}) }); for (const [fp, a] of Object.entries(v.m || {})) state.labels.push([fp, { topic: a[0], subtopic: a[1], difficulty: a[2], confidence: a[3] ?? null, source: a[4] || 'claude' }]); }
     else if (id.startsWith('v_')) { verdictBuckets.set(id.slice(2), { ...(v.m || {}) }); for (const [fp, x] of Object.entries(v.m || {})) state.verdicts.push([fp, x]); }
     else if (id.startsWith('p_')) state.pending.push([id.slice(2), v.patches || []]);
@@ -196,6 +196,7 @@ function lazyImg(qid, cls, alt) {
   return im;
 }
 
+const setStatus = (t) => { const e = document.getElementById('syncmsg'); if (e) e.textContent = t; };
 const noiseSeen = new Set();
 async function ingestFiles(files) {
   while (busy) await new Promise((r) => setTimeout(r, 200)); // Drive load and folder sync can arrive together: queue, never drop
@@ -206,7 +207,7 @@ async function ingestFiles(files) {
   }
   const count = { added: 0, duplicate: 0, patched: 0, rejected: 0, core: 0, review: 0 };
   const dirty = new Set(); const before = new Set(H.pending.keys());
-  const bar = $('#prog'), msg = $('#progmsg'); bar.hidden = false;
+  const bar = $('#prog'), msg = $('#progmsg'); bar.hidden = false; bar.max = 1;
   for (let i = 0; i < pngs.length; i += 25) {
     const batch = pngs.slice(i, i + 25);
     const decoded = await Promise.all(batch.map(async (f) => { try { const d = await decode(new Uint8Array(await f.arrayBuffer())); if (d) d._file = f; return d; } catch { return null; } }));
@@ -246,7 +247,7 @@ async function ingestFiles(files) {
   const others = files.length - pngs.length - files.filter((x) => /\.json$/i.test(x.name) || /-answer\.(png|jpg)$/i.test(x.name) || /\.html$/i.test(x.name)).length;
   if (others > 0) parts.push(`${others} other file(s) skipped`);
   if (diagnostics.length) parts.push(`${diagnostics.length} problem report(s) found (see Health)`);
-  msg.textContent = parts.join(' · ') + '.';
+  msg.textContent = parts.join(' · ') + '.'; clearTimeout(ingestFiles.t); ingestFiles.t = setTimeout(() => { msg.textContent = ''; }, 20000);
   bar.hidden = true; busy = false;
   const latest = H.sessions().at(-1); if (latest && dirty.size) selected = latest.meta.sid;
   render();
@@ -374,6 +375,12 @@ function render() {
   const agg = H.aggregates();
   const tot = Object.values(agg.byExamSection).reduce((a, v) => ({ n: a.n + v.n, acc: a.acc + (v.accuracy ?? 0) * v.n, w: a.w + (v.accuracy == null ? 0 : v.n) }), { n: 0, acc: 0, w: 0 });
   $('#kpi-acc').textContent = tot.w ? pct(tot.acc / tot.w) : '–';
+  const split = $('#kpi-split'); split.textContent = '';
+  const exams = new Set(Object.keys(agg.byExamSection).map((k) => k.split('|')[0]));
+  for (const [k, v] of Object.entries(agg.byExamSection).sort((a, b) => b[1].n - a[1].n)) {
+    const [ex, sec] = k.split('|'); if (!v.n) continue;
+    const chip = el('span'); chip.append(el('b', null, `${exams.size > 1 ? ex + ' ' : ''}${sec === 'na' ? 'Other' : sec}`), ` ${v.n} · ${v.accuracy == null ? 'no key' : pct(v.accuracy)}`); split.append(chip);
+  }
   const changes = all.reduce((s, r) => s + r.metrics.reduce((a, m) => a + (m.changes || 0), 0), 0);
   $('#kpi-changes').textContent = nQ ? (changes / nQ).toFixed(2) : '–';
   const waiting = H.unlabeled(100000).length;
@@ -385,7 +392,7 @@ function render() {
   $('#verifybtn').hidden = !aiReady() || H.toVerify(1).length === 0;
   $('#reportbtn').disabled = !aiReady() || !selected;
   $('#copybtn').disabled = !selected;
-  $('#reportnote').textContent = aiReady() ? '' : 'To write the report here, add your Anthropic API key under "Claude access" below. Or press "Copy prompt" and paste it into a chat on claude.ai.';
+  $('#reportnote').textContent = aiReady() ? '' : 'Add a Claude key under "Settings & help" at the bottom, or press "Copy prompt" and paste it into claude.ai.';
   $('#aibox').hidden = !!sample;
 }
 function renderSessionPicker(all) {
@@ -437,13 +444,15 @@ function showQuestion(r, m, q, lab) {
 }
 function renderTopics(agg) {
   const tb = $('#topics tbody'); tb.textContent = '';
+  const oneExam = new Set(Object.keys(agg.byTopic).map((k) => k.split('|')[0])).size <= 1; // one exam: show just the section
   const rows = Object.entries(agg.byTopic).map(([k, v]) => ({ k: k.split('|'), ...v })).filter((r) => r.n >= 1)
     .sort((a, b) => (b.priority - a.priority) || (b.n - a.n)).slice(0, 40);
   const maxP = Math.max(1, ...rows.map((r) => r.priority));
   for (const r of rows) {
     const tr = el('tr');
     const name = el('td', null, r.k.slice(2).join(' · ')); if (r.lowData) name.append(el('span', 'low', ' few questions'));
-    tr.append(el('td', null, `${r.k[0]} ${r.k[1]}`), name, el('td', 'num', r.n), el('td', 'num', pct(r.accuracy)), el('td', 'num', pct(r.smoothed)), el('td', 'num', mmss(r.avgTimeS * 1000)));
+    const sec = r.k[1] === 'na' ? 'Other' : r.k[1];
+    tr.append(el('td', null, oneExam ? sec : `${r.k[0]} ${sec}`), name, el('td', 'num', r.n), el('td', 'num', pct(r.accuracy)), el('td', 'num', pct(r.smoothed)), el('td', 'num', mmss(r.avgTimeS * 1000)));
     const bar = el('td'); const b = el('i', 'bar'); b.style.width = (r.priority / maxP) * 100 + '%'; bar.append(b); bar.title = `≈${r.priority} marks lost`; tr.append(bar);
     tb.append(tr);
   }
@@ -491,7 +500,8 @@ function renderHealth(all, agg) {
     [n((r) => r.questions.some((q) => !q.stem)), 'section(s) with a question whose text was not captured'],
     [agg.disputed || 0, 'answer key(s) disputed by Claude'],
   ].filter(([k]) => k > 0);
-  if (!facts.length && !diagnostics.length) { box.append(el('p', 'muted', all.length ? 'No problems found in your images.' : 'Problems found in your images appear here.')); return; }
+  $('#healthbox').hidden = !facts.length && !diagnostics.length; // shown only when there is something to fix
+  if (!facts.length && !diagnostics.length) return;
   const ul = el('ul'); for (const [k, t] of facts) ul.append(el('li', null, `${k} ${t}`)); box.append(ul);
   for (const d of diagnostics) {
     const row = el('div', 'diag');
@@ -533,7 +543,7 @@ function renderReports() {
   $('#verifybtn').addEventListener('click', verifyKeys);
   // ---- remembered folder + auto-sync (GitHub Pages in Chrome/Edge; not possible inside the claude.ai frame) ----
   if (window.showDirectoryPicker && window === top) {
-    $('#remember').hidden = false; $('#syncband').hidden = false;
+    $('#remember').hidden = false;
     const seen = new Map(); // path -> "size:lastModified" already given to the dashboard
     const readDir = async (dir, prefix = '', out = []) => {
       for await (const [name, h] of dir.entries()) {
@@ -603,7 +613,7 @@ function renderReports() {
     function useFolder(dir) {
       currentDir = dir; seen.clear(); skipped.clear(); $('#strangers').hidden = true;
       $('#syncfolder').textContent = dir.name;
-      $('#remember').textContent = `Reload my MockTracker folder (${dir.name})`; $('#changefolder').hidden = false;
+      $('#remember').hidden = true; $('#syncnow').hidden = false; $('#syncchange').hidden = false;
     }
     async function pickFolder() { // always lets you choose again; a wrong folder is not remembered
       let dir; try { dir = await window.showDirectoryPicker({ id: 'mocktracker-' + (PROFILE || 'me').toLowerCase(), mode: 'read' }); } catch { return null; }
@@ -616,7 +626,7 @@ function renderReports() {
     });
     for (const b of ['#changefolder', '#syncchange']) $(b).addEventListener('click', async () => { if (await pickFolder()) syncOnce({ interactive: true }); });
     $('#syncnow').addEventListener('click', () => syncOnce({ interactive: true }));
-    idbGet('dir').then((d) => { if (d) { $('#remember').textContent = `Reload my MockTracker folder (${d.name})`; $('#syncfolder').textContent = d.name; $('#changefolder').hidden = false; } });
+    idbGet('dir').then((d) => { if (d) { $('#remember').hidden = true; $('#syncfolder').textContent = d.name; $('#syncnow').hidden = false; $('#syncchange').hidden = false; } });
     import('./drive-config.js').then(async ({ GOOGLE_CLIENT_ID, AUTO_SYNC_MINUTES, UPLOAD_URL }) => {
       const mins = AUTO_SYNC_MINUTES || 5;
       $('#syncevery').textContent = String(mins);
@@ -628,8 +638,8 @@ function renderReports() {
           if (st.state === 'checked') note('info', `Drive backup: ${st.total} file(s) checked, ${st.have} already in Drive, ${st.total - st.have} to send`);
           if (st.state === 'file') note(st.error ? 'error' : 'info', `Drive backup: ${st.path} → ${st.error || st.result}`);
         } });
-        $('#driveconnect').hidden = false; $('#driveconnect').disabled = true; $('#driveconnect').textContent = 'Google Drive: saving to ' + PROFILE + "'s folder";
-        drive.connect().then(() => { showFolder(); note('info', `Drive: connected as ${PROFILE}`); }).catch((e) => { note('error', 'Drive: could not connect: ' + e.message); $('#driveconnect').textContent = 'Google Drive not reachable'; say(e.message); });
+        $('#driveconnect').hidden = true; // nothing to click: backup just happens; the Drive link appears once connected
+        drive.connect().then(() => { showFolder(); note('info', `Drive: connected as ${PROFILE}`); }).catch((e) => { note('error', 'Drive: could not connect: ' + e.message); $('#storemsg').textContent = 'Google Drive not reachable: ' + e.message; });
       } else if (GOOGLE_CLIENT_ID) {
         const { createDriveSync } = await import('./drive.js');
         drive = createDriveSync({ clientId: GOOGLE_CLIENT_ID, profile: PROFILE, okKey: pkey('mt-drive-ok'), onStatus: (st) => { if (st.state === 'syncing') say(`Backing up to Google Drive… ${st.done}/${st.total}`); if (st.state === 'connected') { $('#driveconnect').textContent = 'Google Drive connected'; const u = drive.folderUrl(); if (u) { $('#drivelink').href = u; $('#drivelink').hidden = false; } } } });
@@ -667,7 +677,8 @@ function renderReports() {
       // else from Drive: sections (all the data) now, question pictures only when they come on screen.
       const { createDriveStore } = await import('./drivestore.js');
       store = createDriveStore({ url: cfg.UPLOAD_URL, profile: PROFILE, code: currentCode() });
-      $('#storemsg').textContent = `Loading ${PROFILE}'s history from Google Drive…`;
+      $('#storemsg').textContent = ''; setStatus('Loading from Google Drive…');
+      const bar = $('#prog'); bar.hidden = false; bar.removeAttribute('value'); // moving bar until the size is known
       try {
         const ds = await store.getState();
         applyState(ds); applyState(local, true);
@@ -681,7 +692,7 @@ function renderReports() {
         const kept = await store.fromCache(rest);
         const missing = rest.filter((f) => !kept.has(f.path));
         const isPicture = (f) => /\/Q[^/]+\.png$/.test(f.path);
-        const now = await store.fetch(missing.filter((f) => !isPicture(f)), (d, n) => { $('#storemsg').textContent = `Loading ${PROFILE}'s history from Google Drive… ${d}/${n}`; });
+        const now = await store.fetch(missing.filter((f) => !isPicture(f)), (d, n) => { setStatus(`Loading from Google Drive… ${d} of ${n} files`); bar.max = n; bar.value = d; });
         const got = [...kept.values(), ...now.values()];
         note('info', `Drive load: ${onLaptop.size} on this laptop, ${kept.size} from this browser, ${now.size} downloaded, ${missing.filter(isPicture).length} picture(s) left for scrolling`);
         if (got.length) await ingestFiles(got);
@@ -691,9 +702,10 @@ function renderReports() {
         if (kept.size) parts.push(`${kept.size} kept from your last visit`);
         parts.push(`${now.size} downloaded now`);
         if (lazyPics.size) parts.push(`${lazyPics.size} picture(s) load as you scroll`);
-        $('#storemsg').textContent = `${PROFILE}'s history comes from Google Drive: ${parts.join(', ')}.`;
-      } catch (e) { note('error', 'Drive load failed: ' + (e?.message || e)); applyState(local, true); $('#storemsg').textContent = `Google Drive could not be reached (${e.message}). Showing what this browser kept; try reloading.`; }
-      render(); return;
+        $('#storemsg').textContent = ''; $('#storemsg').dataset.info = `${PROFILE}'s history comes from Google Drive: ${parts.join(', ')}.`;
+        note('info', $('#storemsg').dataset.info); setStatus('Up to date with Google Drive');
+      } catch (e) { setStatus(''); note('error', 'Drive load failed: ' + (e?.message || e)); applyState(local, true); $('#storemsg').textContent = `Google Drive could not be reached (${e.message}). Showing what this browser kept; try reloading.`; }
+      $('#prog').hidden = true; render(); return;
     }
     const [d, u, s] = await Promise.all([use('db'), use('user'), use('sample')]);
     sample = s;
@@ -750,11 +762,13 @@ function groupQuestions(rows) {
     return { ...best, attempts: att, img, lazy, totalMs: att.reduce((s2, a) => s2 + (a.m.timeMs || 0), 0) };
   });
 }
+// GMAT Club titles end in " : Critical Reasoning (CR)" (often cut short); the type is already on the card
+const cleanTitle = (q) => { const t = String(q.title || ''); const s = t.includes(' : ') ? t.slice(0, t.lastIndexOf(' : ')).trim() : t; return (s.length >= 25 ? s + '…' : '') || String(q.stem || t).slice(0, 160); };
 function renderBank() {
   const showOld = $('#f-old').checked;
   const raw = bankRows();
   const hiddenOld = raw.filter(isEarlyTest).length;
-  $('#f-old-wrap').hidden = hiddenOld === 0;
+  $('#f-old-wrap').hidden = hiddenOld === 0; $('#f-old-wrap').style.display = hiddenOld ? 'flex' : 'none';
   $('#f-old-label').textContent = `Show ${hiddenOld} early test recording(s) (before v0.3.1, answers unreliable)`;
   const rows = groupQuestions(showOld ? raw : raw.filter((r) => !isEarlyTest(r)));
   $('#bankband').hidden = raw.length === 0;
@@ -783,7 +797,7 @@ function renderBank() {
     meta.append(el('span', 'pill ' + r.status, STATUS[r.status]), el('b', null, `${r.exam} ${r.section} · Q${r.q.label ?? r.q.i + 1}`));
     meta.append(el('span', 'muted', [r.topic, r.subtopic, r.difficulty].filter(Boolean).join(' · ') || 'No topic yet'));
     meta.append(el('span', 'muted', `${r.attempts.length > 1 ? `${r.attempts.length} attempts ${r.attempts.map((a) => MARK[a.status]).join(' ')} · ` : ''}${mmss(r.m.timeMs)} · ${r.m.changes || 0} change(s) · ${r.date ? new Date(r.date).toLocaleDateString() : ''}`));
-    meta.append(el('span', 'qstem', (r.q.title || r.q.stem || '').slice(0, 160)));
+    meta.append(el('span', 'qstem', cleanTitle(r.q) .slice(0, 160)));
     card.append(meta);
     card.onclick = () => openQuestion(r);
     box.append(card);

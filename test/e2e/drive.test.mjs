@@ -84,7 +84,7 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   await page.waitForFunction(() => /doesn't look like your MockTracker folder/.test(document.querySelector('#syncmsg').textContent));
   assert.equal(uploads.length, 0);
   await page.evaluate(() => { window.__pickWrong = false; });
-  await page.click('#syncchange'); // then: choose the folder; a file Mock Tracker did not make stops everything
+  await page.click('#remember'); // then: choose again (the button stays until a folder is accepted); a file Mock Tracker did not make stops everything
   await page.waitForSelector('#strangers:not([hidden])', { timeout: 20000 });
   assert.match(await page.textContent('#strangerlist'), /my notes\.png/);
   assert.match(await page.textContent('#actlog'), /older file\(s\) with no name on them are now Siddhi's on this computer/);

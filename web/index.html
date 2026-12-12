@@ -26,8 +26,10 @@ button:focus-visible,select:focus-visible,label:focus-within{outline:3px solid v
 
 <style>
 header{background:var(--omr);color:#fff}header .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:end;justify-content:space-between}
-header h1{font-size:clamp(32px,5vw,48px)}header p{margin:6px 0 0;max-width:60ch;opacity:.92}
-.kpis{display:flex;flex-wrap:wrap;gap:8px 28px}.kpi b{display:block;font:700 clamp(24px,3vw,32px)/1 "IBM Plex Sans Condensed",sans-serif}.kpi span{font-size:13px;opacity:.9}
+header h1{font-size:clamp(30px,5vw,44px)}header .who{display:grid;gap:6px}
+.kpis{display:grid;grid-template-columns:repeat(4,auto);gap:8px 28px}.kpi b{display:block;font:700 clamp(24px,3vw,32px)/1 "IBM Plex Sans Condensed",sans-serif}.kpi span{font-size:13px;opacity:.9}
+#kpi-split{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}#kpi-split span{font-size:13px;padding:3px 10px;border-radius:99px;background:rgba(255,255,255,.18)}#kpi-split b{font-weight:700}
+@media(max-width:600px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr));width:100%}}
 </style>
 <style>
 img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transparent,var(--line));background-size:200% 100%;animation:wait 1.2s linear infinite}@keyframes wait{to{background-position:-200% 0}}
@@ -41,58 +43,58 @@ img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transp
   <input id="who-code" type="password" inputmode="numeric" maxlength="8" placeholder="Passcode" aria-label="Passcode">
   <button type="submit" class="primary">Open my dashboard</button><p id="who-err" aria-live="polite"></p></form></div>
 <header class="band"><div class="wrap">
-  <div><h1>Mock Tracker</h1><div id="whoami" hidden>Signed in as <b></b><button type="button">Switch user</button></div><p>Every section you practise, read straight from the images the extension saves. Drop them in after each mock.</p></div>
+  <div class="who"><h1>Mock Tracker</h1><div id="whoami" hidden>Signed in as <b></b><button type="button">Switch user</button></div></div>
   <div class="kpis" aria-live="polite">
-    <div class="kpi"><b id="kpi-sessions">0</b><span>sections</span></div>
-    <div class="kpi"><b id="kpi-questions">0</b><span>questions</span></div>
+    <div class="kpi"><b id="kpi-questions">0</b><span>questions attempted</span></div>
     <div class="kpi"><b id="kpi-acc">–</b><span>accuracy</span></div>
-    <div class="kpi"><b id="kpi-changes">–</b><span>answer changes per question</span></div>
+    <div class="kpi"><b id="kpi-sessions">0</b><span>sessions</span></div>
+    <div class="kpi"><b id="kpi-changes">–</b><span>answer changes / question</span></div>
+    <div id="kpi-split"></div>
   </div>
 </div></header>
 
 <style>
-#drop{border:2px dashed var(--omr);border-radius:14px;background:var(--paper);padding:20px;display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center}
-#drop.over{background:var(--omr-soft)}#drop .lab{flex:1 1 260px}#drop .lab b{font-size:18px}
+#drop{border:2px dashed var(--omr);border-radius:12px;background:var(--bg);display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+#drop.over{background:var(--omr-soft)}
 .filebtn{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid var(--omr);cursor:pointer;background:var(--bg)}
 .filebtn input{position:absolute;opacity:0;width:1px;height:1px}
-#prog{width:100%;accent-color:var(--omr)}.sync{margin-top:12px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--paper)}#progmsg,#labelmsg,#storemsg{font-size:14px;margin:8px 0 0}
+#prog{width:100%;accent-color:var(--omr)}
+.databar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;align-items:center;padding:14px 18px;border:1px solid var(--line);border-radius:14px;background:var(--paper)}
+.databar .status{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;font-size:14px}.databar .status b{font-size:16px}.databar .status span:empty{display:none}
+.databar .actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}.databar #prog,.databar .more{grid-column:1/-1}
+.databar .more summary{cursor:pointer;font-size:14px}#drop{margin-top:8px;padding:14px}
+.err{color:var(--wrong)}a.filebtn{color:var(--ink);text-decoration:none}
+@media(max-width:700px){.databar{grid-template-columns:minmax(0,1fr)}.databar .actions{justify-content:flex-start}}
 </style>
 <section class="band" style="padding-bottom:0"><div class="wrap">
-  <div id="drop">
-    <div class="lab"><b>Drop your MockTracker folder or images here</b><br><span class="muted">Section images and review images, any number at once. Images already uploaded are skipped.</span></div>
-    <label class="filebtn">Choose folder<input id="folder" type="file" webkitdirectory multiple></label>
-    <label class="filebtn">Choose images<input id="files" type="file" accept="image/png" multiple></label>
-    <button id="remember" type="button" hidden>Choose &amp; remember my MockTracker folder</button>
-    <button id="changefolder" type="button" hidden>Choose a different folder</button>
-    <button id="labelbtn" type="button" hidden>Classify questions by topic</button>
-    <button id="verifybtn" type="button" hidden>Check answer keys with Claude</button>
+  <div id="strangers" hidden role="alert" style="background:var(--wrong);color:#fff;border-radius:14px;padding:18px 20px;margin:0 0 12px;font-size:16px">
+    <strong style="font-size:20px;display:block">⚠ Sync stopped: files Mock Tracker did not make</strong>
+    <p style="margin:6px 0">These files in your folder don't follow Mock Tracker's naming, so nothing was synced. Rename them, move them out of the folder, or skip them.</p>
+    <ul id="strangerlist" style="margin:6px 0 10px 18px;font-family:monospace;font-size:14px;max-height:180px;overflow:auto"></ul>
+    <button type="button" id="strangerskip" style="background:#fff;color:var(--wrong);font-weight:700">Skip these files and sync the rest</button>
   </div>
-  <div id="strangers" hidden role="alert" style="background:var(--wrong);color:#fff;border-radius:14px;padding:18px 20px;margin:12px auto;max-width:1100px;font-size:17px">
-  <strong style="font-size:22px;display:block">⚠ Sync stopped: files Mock Tracker did not make</strong>
-  <p style="margin:6px 0">These files in your folder don't follow Mock Tracker's naming, so nothing was synced. Rename or move them out of the folder, or skip them.</p>
-  <ul id="strangerlist" style="margin:6px 0 10px 18px;font-family:monospace;font-size:14px;max-height:180px;overflow:auto"></ul>
-  <button type="button" id="strangerskip" style="background:#fff;color:var(--wrong);font-weight:700">Skip these files and sync the rest</button>
-</div>
-</div>
-<div id="syncband" class="sync" hidden>
-    <b>Folder sync</b> <span class="muted">· folder: <span id="syncfolder">not chosen</span> · checks every <span id="syncevery">5</span> min while this tab is open</span>
-    <div class="reprow" style="margin-top:8px">
-      <button id="syncnow" type="button">Sync now</button>
-      <button id="syncchange" type="button">Change folder</button>
-      <label class="muted" style="display:flex;gap:6px;align-items:center"><input id="autosync" type="checkbox" checked> Auto-sync</label>
+  <div class="databar">
+    <div class="status"><b>Your recordings</b><span id="syncmsg" class="muted" aria-live="polite"></span><span id="progmsg" class="muted" aria-live="polite"></span><span id="labelmsg" class="muted" aria-live="polite"></span><span id="storemsg" class="err"></span></div>
+    <div class="actions">
+      <button id="remember" type="button" class="primary" hidden>Choose my MockTracker folder</button>
+      <button id="syncnow" type="button" hidden>Sync now</button>
+      <button id="syncchange" type="button" hidden>Change folder</button>
+      <button id="changefolder" type="button" hidden>Change folder</button>
+      <a id="drivelink" class="filebtn" target="_blank" rel="noopener" hidden>Open in Google Drive</a>
       <button id="driveconnect" type="button" class="primary" hidden>Connect Google Drive</button>
-      <a id="drivelink" target="_blank" rel="noopener" hidden>Open the backup in Drive</a>
+      <button id="labelbtn" type="button" hidden>Classify questions by topic</button>
+      <button id="verifybtn" type="button" hidden>Check answer keys with Claude</button>
     </div>
-    <p id="drivenote" class="muted" style="font-size:13px" hidden>Google Drive backup appears here once the site's Google sign-in is set up.</p>
-    <p id="syncmsg" class="muted" style="font-size:14px;margin:6px 0 0" aria-live="polite"></p>
+    <progress id="prog" value="0" max="1" hidden></progress>
+    <div id="syncband" hidden><span id="syncfolder" hidden></span><span id="syncevery" hidden>5</span><input id="autosync" type="checkbox" checked hidden><p id="drivenote" hidden></p></div>
+    <details class="more"><summary class="muted">Add images by hand</summary>
+      <div id="drop">
+        <span class="muted">Drop a folder or images here, or</span>
+        <label class="filebtn">Choose folder<input id="folder" type="file" webkitdirectory multiple></label>
+        <label class="filebtn">Choose images<input id="files" type="file" accept="image/png" multiple></label>
+      </div>
+    </details>
   </div>
-  <progress id="prog" value="0" max="1" hidden></progress>
-  <p id="progmsg" aria-live="polite"></p><p id="labelmsg" class="muted" aria-live="polite"></p><p id="storemsg" class="muted"></p>
-  <details id="logbox" style="margin-top:6px"><summary class="muted">Activity log <span id="actcount"></span></summary>
-    <p class="muted" style="font-size:13px;margin:4px 0">Every Drive load, folder check and upload, with errors. If something isn't working, click Copy and send it to Claude.</p>
-    <div class="reprow"><button id="logcopy" type="button">Copy log</button><button id="logsave" type="button">Download log</button><button id="logclear" type="button">Clear</button></div>
-    <pre id="actlog" style="white-space:pre-wrap;font-size:12px;max-height:320px;overflow:auto;background:var(--line);padding:8px;border-radius:8px"></pre>
-  </details>
 </div></section>
 
 <style>
@@ -118,7 +120,7 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
 <section id="empty" class="band"><div class="wrap sheetwrap">
   <div class="paper">
     <h2>Your first answer sheet appears here</h2>
-    <p class="muted">Install the extension, take a mock in Chrome or Edge, then drop the images from Downloads › MockTracker above. Each section becomes a sheet like this: filled bubbles are right, crossed are wrong, empty are skipped, and the pink line under each one is time spent.</p>
+    <p class="muted">Practise with the extension on, then choose your MockTracker folder above. Each section becomes a sheet like this one.</p>
     <div class="sheet" aria-hidden="true">
       <div class="q right"><span class="qn">1</span><span class="bub">B</span><span class="qt">1:12</span></div>
       <div class="q wrong" style="--t:.9"><span class="qn">2</span><span class="bub">C</span><span class="qt">3:40</span><span class="chg">↺2</span></div>
@@ -128,7 +130,6 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
     </div>
     <p class="muted" style="font-size:13px">Example sheet.</p>
   </div>
-  <div class="paper"><h3>What gets recorded</h3><p class="muted">Time on each question, reading time before the first answer, every answer change, revisits, review marks, time away from the window, the question text and figures — all inside the images on your computer. This page only reads them.</p></div>
 </div></section>
 
 <style>
@@ -150,14 +151,13 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
 </style>
 <section class="band" id="bankband" style="padding-bottom:0"><div class="wrap paper">
   <div class="reprow"><h2 style="margin-right:auto">Question bank</h2><span id="bank-count" class="muted"></span></div>
-  <p class="muted" style="font-size:14px">Every question you have seen, once, with all your attempts and a screenshot of how it looked. Filter by topic and result to build a revision list.</p>
   <div class="filters">
     <input id="f-q" type="search" placeholder="Search question text" aria-label="Search question text">
     <select id="f-exam" aria-label="Exam"></select><select id="f-section" aria-label="Section"></select><select id="f-topic" aria-label="Topic"></select><select id="f-diff" aria-label="Difficulty"></select>
     <select id="f-status" aria-label="Result"><option value="">Any result</option><option value="wrong">Wrong</option><option value="right">Right</option><option value="skipped">Skipped</option><option value="pending">No key yet</option><option value="disputed">Key disputed</option></select>
     <select id="f-sort" aria-label="Sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="slowest">Slowest first</option><option value="changes">Most answer changes</option></select>
   </div>
-  <label id="f-old-wrap" class="muted" style="font-size:14px;display:flex;gap:8px;align-items:center" hidden><input id="f-old" type="checkbox"><span id="f-old-label"></span></label>
+  <label id="f-old-wrap" class="muted" style="font-size:14px;display:none;gap:8px;align-items:center" hidden><input id="f-old" type="checkbox"><span id="f-old-label"></span></label>
   <p id="bank-sum" class="muted" style="font-size:14px"></p>
   <div id="bank"></div>
   <div class="pager"><button id="bank-prev" type="button">Previous</button><span id="bank-page" class="muted"></span><button id="bank-next" type="button">Next</button></div>
@@ -189,40 +189,45 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
 #aibox summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}#aibox .row{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:8px}
 #aibox label{display:grid;gap:4px;font-size:14px;flex:1 1 240px}#aibox input{min-height:44px;font-size:16px;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px}
 </style>
-<section class="band" style="padding-top:0" id="aibox"><div class="wrap paper"><details>
-  <summary>Claude access when this page runs outside claude.ai</summary>
-  <p class="muted" style="font-size:14px">Topic labels and reports need Claude. On claude.ai this page uses your Claude account. Anywhere else (e.g. GitHub Pages), paste an Anthropic API key from console.anthropic.com. It stays in this browser and is sent only to api.anthropic.com. Or skip this and use "Copy prompt".</p>
-  <div class="row"><label>API key<input id="keyin" type="password" autocomplete="off" placeholder="sk-ant-…"></label><label>Model<input id="modelin" type="text" autocomplete="off"></label>
-  <button id="keysave" type="button" class="primary">Save</button><button id="keyforget" type="button">Forget key</button></div>
-  <p id="keymsg" class="muted" style="font-size:14px" aria-live="polite"></p>
-</details></div></section>
+
 
 <style>
 .two{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:24px}@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-weight:600;color:var(--muted)}
 .bar{display:block;height:8px;border-radius:4px;background:var(--omr);min-width:2px}td:last-child{width:22%}
 .prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;margin:10px 0;font-size:14px}.prow .bar{grid-column:1/-1}
-.fig{position:relative;min-height:260px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig{position:relative;min-height:260px;overflow:hidden}.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
 .grid{stroke:var(--line)}.axis{fill:var(--muted);font-size:12px}
 .low{font-size:12px;color:var(--muted)}#health ul{padding-left:18px;margin:6px 0;font-size:14px}.diag{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;padding:8px 0;border-top:1px solid var(--line)}.diag span{flex:1 1 200px}
 .edit{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:13px}
 </style>
 <section class="band" style="padding-top:0"><div class="wrap two">
-  <div class="paper"><h2>Topics costing you the most marks</h2><p class="muted" style="font-size:14px">Across every section you have uploaded. "Adjusted" pulls topics with few questions toward your section average, so one bad question can't top the list.</p>
-    <div class="scroll"><table id="topics" class="stack"><thead><tr><th>Exam</th><th>Topic</th><th class="num">Qs</th><th class="num">Right</th><th class="num">Adjusted</th><th class="num">Avg time</th><th>Marks lost</th></tr></thead><tbody></tbody></table></div>
+  <div class="paper"><h2>Topics costing you the most marks</h2><p class="muted" style="font-size:13px">"Adjusted" evens out topics with only a few questions.</p>
+    <div class="scroll"><table id="topics" class="stack"><thead><tr><th>Section</th><th>Topic</th><th class="num">Qs</th><th class="num">Right</th><th class="num">Adjusted</th><th class="num">Avg time</th><th>Marks lost</th></tr></thead><tbody></tbody></table></div>
     <p id="topics-empty" class="muted" hidden>Topics appear once questions are classified.</p></div>
   <div style="display:grid;gap:24px;align-content:start">
     <div class="paper"><h2>Error patterns</h2><div id="patterns"></div></div>
-    <div class="paper"><h2>Health</h2><div id="health"></div><p id="healthmsg" class="muted" style="font-size:14px" aria-live="polite"></p></div>
+    <div class="paper" id="healthbox"><h2>Problems in your recordings</h2><div id="health"></div><p id="healthmsg" class="muted" style="font-size:14px" aria-live="polite"></p></div>
     <div class="paper"><h2>Weekly accuracy</h2><div class="fig"><svg id="trend" role="img" aria-label="Weekly accuracy by exam"></svg></div></div>
   </div>
 </div></section>
 </main>
 
 <style>#fb textarea{width:100%;min-height:110px;font:16px/1.5 inherit;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:10px}#fb .reprow{margin-top:8px}#fb-files{font-size:13px;margin:6px 0}</style>
-<section class="band" id="fb" style="padding-top:0"><div class="wrap paper">
-  <h2>Ask for a change</h2>
-  <p class="muted" style="font-size:14px">Describe a feature you want or something that went wrong. Add a screen recording or files if they help. It becomes a GitHub issue that the daily Claude job reads.</p>
+
+
+<style>#settings summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}#settings h3{font-size:20px;margin:18px 0 6px}#settings .part{border-top:1px solid var(--line);margin-top:12px}</style>
+<section class="band" id="settings" style="padding-top:0"><div class="wrap paper"><details>
+  <summary>Settings &amp; help</summary>
+  <div class="part" id="aibox">
+  <h3>Claude key</h3>
+  <p class="muted" style="font-size:14px">For topic labels and coach reports. Paste an Anthropic API key (console.anthropic.com); it stays in this browser. Not needed on claude.ai.</p>
+  <div class="row"><label>API key<input id="keyin" type="password" autocomplete="off" placeholder="sk-ant-…"></label><label>Model<input id="modelin" type="text" autocomplete="off"></label>
+  <button id="keysave" type="button" class="primary">Save</button><button id="keyforget" type="button">Forget key</button></div>
+  <p id="keymsg" class="muted" style="font-size:14px" aria-live="polite"></p>
+</div>
+  <div class="part" id="fb"><h3>Ask for a change</h3>
+  <p class="muted" style="font-size:14px">Describe what you want or what went wrong; add a recording or files if they help.</p>
   <textarea id="fb-text" placeholder="e.g. On TIME mocks the section name is missing. Here is a recording of the page."></textarea>
   <ul id="fb-files"></ul>
   <div class="reprow">
@@ -233,10 +238,16 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 6px;b
     <button id="fb-send" type="button" class="primary">Send to GitHub</button>
   </div>
   <p id="fb-msg" class="muted" style="font-size:14px" aria-live="polite"></p>
-</div></section>
+</div>
+  <div class="part"><h3>Activity log <span id="actcount" class="muted" style="font-size:14px;font-weight:400"></span></h3>
+    <p class="muted" style="font-size:13px;margin:4px 0">What syncing and Drive did, with any errors. If something isn't working, copy it and send it to Claude.</p>
+    <div class="reprow"><button id="logcopy" type="button">Copy log</button><button id="logsave" type="button">Download log</button><button id="logclear" type="button">Clear</button></div>
+    <details id="logbox"><summary class="muted" style="font-weight:400">Show log</summary><pre id="actlog" style="white-space:pre-wrap;font-size:12px;max-height:320px;overflow:auto;background:var(--line);padding:8px;border-radius:8px"></pre></details>
+  </div>
+</details></div></section>
 
 <style>footer{border-top:6px solid var(--omr);font-size:13px}</style>
-<footer class="band"><div class="wrap muted">Your images stay on your computer and remain the master copy: this history can always be rebuilt by dropping the folder in again. Questions and answers are saved privately to your account.</div></footer>
+<footer class="band"><div class="wrap muted">Your recordings are kept in your Google Drive.</div></footer>
 
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 <style>@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}td:last-child{width:auto}}</style>

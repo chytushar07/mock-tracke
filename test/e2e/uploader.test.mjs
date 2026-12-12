@@ -69,7 +69,7 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   }, b64);
 
   await page.goto('http://127.0.0.1:8768/');
-  await page.waitForFunction(() => /Tushar's folder/.test(document.querySelector('#driveconnect').textContent));
+  await page.waitForFunction(() => !document.querySelector('#drivelink').hidden); // connected: the Drive link shows
   await page.click('#remember');
   // recordings from before names were added belong to the signed-in person (first to sync on this computer)
   await page.waitForFunction(() => /^Synced/.test(document.querySelector('#syncmsg').textContent) && /3 new/.test(document.querySelector('#syncmsg').textContent), null, { timeout: 20000 });
@@ -96,8 +96,8 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   // reload on the laptop: everything is read from the folder, nothing downloaded from Drive
   const posts0 = posts; actions.length = 0;
   await page.reload();
-  await page.waitForFunction(() => /comes from Google Drive/.test(document.querySelector('#storemsg').textContent), null, { timeout: 20000 });
-  assert.match(await page.textContent('#storemsg'), /2 file\(s\) in Drive, 2 read from this laptop, 0 downloaded now/);
+  await page.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg').dataset.info || '')), null, { timeout: 20000 });
+  assert.match(await page.getAttribute('#storemsg', 'data-info'), /2 file\(s\) in Drive, 2 read from this laptop, 0 downloaded now/);
   await page.waitForFunction(() => document.querySelector('#kpi-sessions').textContent === '1', null, { timeout: 20000 });
   assert.ok(!actions.some((a) => a === 'get' || a === 'put'), 'no downloads or uploads: ' + actions);
   // she sets a topic; it is kept in Drive too
@@ -116,9 +116,9 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   await p2.route('https://script.google.com/**', (route) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: gas.post(route.request().postData()) }));
   await p2.goto('http://127.0.0.1:8768/');
   await p2.click('.who-name:text("Tushar")'); await p2.fill('#who-code', '0705'); await p2.click('#who-form button[type=submit]');
-  await p2.waitForFunction(() => /comes from Google Drive/.test(document.querySelector('#storemsg').textContent), null, { timeout: 20000 });
+  await p2.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg').dataset.info || '')), null, { timeout: 20000 });
   // the section (all the data) comes now; the question picture only when it comes on screen
-  assert.match(await p2.textContent('#storemsg'), /2 file\(s\) in Drive, 1 downloaded now, 1 picture\(s\) load as you scroll/);
+  assert.match(await p2.getAttribute('#storemsg', 'data-info'), /2 file\(s\) in Drive, 1 downloaded now, 1 picture\(s\) load as you scroll/);
   assert.equal(await p2.textContent('#kpi-sessions'), '1');
   await p2.locator('#bank').scrollIntoViewIfNeeded();
   await p2.waitForFunction(() => { const im = document.querySelector('#bank img'); return im && im.src.startsWith('blob:') && im.naturalWidth > 0; }, null, { timeout: 15000 });
@@ -127,8 +127,8 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   // next visit: nothing downloaded again; a file deleted in Drive disappears
   gas.trash(/^Q1\.png$/);
   await p2.reload();
-  await p2.waitForFunction(() => /comes from Google Drive/.test(document.querySelector('#storemsg').textContent), null, { timeout: 20000 });
-  assert.match(await p2.textContent('#storemsg'), /1 file\(s\) in Drive, 1 kept from your last visit, 0 downloaded now/);
+  await p2.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg').dataset.info || '')), null, { timeout: 20000 });
+  assert.match(await p2.getAttribute('#storemsg', 'data-info'), /1 file\(s\) in Drive, 1 kept from your last visit, 0 downloaded now/);
   // the laptop still has the binned picture: it is not uploaded again
   const m3 = await page.textContent('#syncmsg');
   await page.click('#syncnow');
@@ -140,8 +140,8 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   await p3.route('https://script.google.com/**', (route) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: gas.post(route.request().postData()) }));
   await p3.goto('http://127.0.0.1:8768/');
   await p3.click('.who-name:text("Siddhi")'); await p3.fill('#who-code', '0507'); await p3.click('#who-form button[type=submit]');
-  await p3.waitForFunction(() => /comes from Google Drive/.test(document.querySelector('#storemsg').textContent), null, { timeout: 20000 });
-  assert.match(await p3.textContent('#storemsg'), /0 file\(s\) in Drive/);
+  await p3.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg').dataset.info || '')), null, { timeout: 20000 });
+  assert.match(await p3.getAttribute('#storemsg', 'data-info'), /0 file\(s\) in Drive/);
   assert.deepEqual(errors2, []);
 });
 
