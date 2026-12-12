@@ -1,6 +1,6 @@
-# Daily auto-fixer (scheduled Claude task)
+# Auto-fixer (scheduled Claude task, runs only when asked)
 
-Runs once a day. Turns "Report on GitHub" issues (label `diagnostic`, created from the website's Health panel) into site-setting fixes.
+Runs when the owner asks for it after sending a request from the website (no daily schedule since 2026-12-13). Turns "Report on GitHub" issues (label `diagnostic`, created from the website's Health panel) into site-setting fixes.
 
 ## Procedure
 1. Attach `chytushar07/mock-tracke` with push access, clone it, read `AGENTS.md` and `extension/README-adapters.md`.

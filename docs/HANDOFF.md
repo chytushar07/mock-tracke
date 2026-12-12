@@ -314,7 +314,7 @@ Claude can also read a person's Drive through the script (`list`/`get` with that
 ---
 
 ## 8. Automation
-- **Daily fixer** (scheduled Claude task `trig_01HwCejdrU1HnFHb8KZDKene`, "Mock Tracker daily fixer and feature builder", `CRON_TZ=Asia/Kolkata 17 2 * * *`, auto mode). It follows `docs/FIXER.md`:
+- **Fixer** (scheduled Claude task `trig_01HwCejdrU1HnFHb8KZDKene`, "Mock Tracker fixer (runs only when asked)", auto mode). Since 2026-12-13 it has **no daily schedule**: the owner asked for it to run only after he presses Send on the website's "Ask for a change". The website can't start it (it's public and can't hold a key to the Claude account), so the owner says "run the fixer" in a Claude chat and the agent calls `fire_trigger` with that id. Its only planned run is 2027-12-31, a placeholder that keeps it stored; move it before then if needed. When it runs it follows `docs/FIXER.md`:
   - `diagnostic` issues → it may only change `adapters.json` (+ fixtures, logs) on `main`, after every test passes
   - `feature`/`bug` issues → it works on branch `auto/issue-<n>` and never merges to `main`
   - it logs to `docs/FIXER-LOG.md`
@@ -404,7 +404,7 @@ The private details (passcodes, ready-to-run commands, the laptop's device name)
 | **Owner's laptop** (desktop bridge) | Put extension updates in his extension folder; read recordings to check them (ask first) | Only in a chat opened from the **Claude desktop app** on that laptop with `Downloads\MockTracker` and `Downloads\mock-tracke-main` added (+ menu → Add folder). Device name and paths are on the private page | `get_device_info` lists both folders |
 | **Owner's Chrome** (Claude in Chrome) | Inspect a mock site's real page markup to write an adapter | The owner's Chrome with the extension connected; ask before using it | Tabs list returns |
 | **claude.ai copy of the website** | Republish `web/` there | Same Claude account; artifacts tools, slug in §0 | `get_artifact` shows a version |
-| **Daily scheduled job** | Change or pause the auto-fixer | Scheduling tools on the same account, id `trig_01HwCejdrU1HnFHb8KZDKene`; change it only when the owner asks | `list_triggers` shows it |
+| **Fixer scheduled task** (runs only when asked) | Run the fixer after a request is sent; change or pause it | Scheduling tools on the same account, id `trig_01HwCejdrU1HnFHb8KZDKene`; change it only when the owner asks | `list_triggers` shows it |
 | **Siddhi's laptop** | None directly | She updates the extension from the GitHub zip; her data is reachable through the Drive script | Her Drive `list` shows recent files |
 | **Anthropic API key** (GitHub copy's Claude features) | Topic labels and reports outside claude.ai | Kept only in each person's browser; ask the person | — |
 
