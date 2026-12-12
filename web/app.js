@@ -413,26 +413,33 @@ function renderSheet() {
   if (!r) return;
   const right = r.metrics.filter((m) => m.correct === true).length, judged = r.metrics.filter((m) => m.correct != null).length;
   const att = r.metrics.filter((m) => m.final != null && m.final !== '').length;
-  $('#sheet-title').textContent = `${r.meta.mock || 'Mock'} — ${r.meta.section || 'Section'}`;
-  $('#sheet-sub').textContent = `${r.meta.exam || ''} · ${r.meta.platform || ''} · ${new Date(r.meta.startUtc).toLocaleString()} · ${mmss(r.meta.durationMs)} · attempted ${att}/${r.metrics.length}${judged ? ` · correct ${right}/${judged}` : ' · answer key not uploaded yet'}${r.meta.recovered ? ' · recovered after a crash' : ''}`;
+  const st = new Date(r.meta.startUtc); const sec = r.meta.section && r.meta.section !== 'na' ? r.meta.section : '';
+  $('#sheet-title').textContent = `${r.meta.mock || 'Practice'}${sec ? ' — ' + sec : ''}`;
+  const where = r.meta.platform ? ` on ${r.meta.platform}` : '';
+  const when = isNaN(st) ? '' : `, ${st.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} at ${st.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+  const n = r.metrics.length;
+  $('#sheet-sub').textContent = `${[r.meta.exam, sec].filter(Boolean).join(' ')} practice${where}${when}. ${n} question${n === 1 ? '' : 's'} in ${mmss(r.meta.durationMs)}. You answered ${att} of ${n}${judged ? ` and got ${right} of ${judged} right` : '. The correct answers are not known yet, so nothing is marked right or wrong'}.${r.meta.recovered ? ' This session was saved after the browser closed unexpectedly.' : ''}`;
   const maxT = Math.max(1, ...r.metrics.map((m) => m.timeMs));
   for (const m of r.metrics) {
     const q = r.questions.find((x) => x.i === m.i) || {}; const lab = H.labelOf(q);
     const state = m.final == null || m.final === '' ? 'skip' : m.correct === true ? 'right' : m.correct === false ? 'wrong' : 'pending';
     const cell = el('button', 'q ' + state); cell.type = 'button';
     cell.style.setProperty('--t', (m.timeMs / maxT).toFixed(3));
-    cell.append(el('span', 'qn', m.label), el('span', 'bub', ansText(m.final)), el('span', 'qt', mmss(m.timeMs)));
-    if (m.changes) cell.append(el('span', 'chg', '↺' + m.changes));
-    cell.setAttribute('aria-label', `Question ${m.label}: ${state}, ${mmss(m.timeMs)}`);
+    const res = { right: 'Right', wrong: 'Wrong', pending: 'Correct answer not known yet', skip: 'Left unanswered' }[state];
+    cell.append(el('span', 'qn', `Question ${m.label}`), el('span', 'res', res));
+    if (state !== 'skip') cell.append(el('span', 'ans', `You answered ${ansText(m.final)}${state === 'wrong' && m.answer != null ? `, correct is ${ansText(m.answer)}` : ''}`));
+    cell.append(el('span', 'qt', mmss(m.timeMs)));
+    if (m.changes) cell.append(el('span', 'chg', `Changed answer ${m.changes} time${m.changes > 1 ? 's' : ''}`));
+    cell.setAttribute('aria-label', `Question ${m.label}: ${res}, ${mmss(m.timeMs)}`);
     cell.onclick = () => showQuestion(r, m, q, lab);
     g.append(cell);
   }
-  $('#qdetail').textContent = 'Pick a question to see its timeline.';
+  $('#qdetail').textContent = 'Click a question to see how you worked through it: how long you read before answering, every answer you picked, and the correct answer.';
 }
 function showQuestion(r, m, q, lab) {
   const d = $('#qdetail'); d.textContent = '';
   d.append(el('h3', null, `Question ${m.label}${lab.topic ? ' · ' + lab.topic : ''}${lab.subtopic ? ' · ' + lab.subtopic : ''}${lab.difficulty ? ' · ' + lab.difficulty : ''}`));
-  const facts = [['Time', mmss(m.timeMs)], ['Reading before first answer', m.readMs == null ? '—' : mmss(m.readMs)], ['Visits', m.visits], ['Answer path', m.trail.length ? m.trail.map(ansText).join(' → ') : '—'], ['Final', ansText(m.final)], ['Correct answer', ansText(m.answer)], ['Hovered options', m.hoverOpts.length ? m.hoverOpts.map(ansText).join(', ') : '—'], ['Away from the window', mmss(m.focusLostMs)], ['Idle', mmss(m.idleMs)]];
+  const facts = [['Total time on this question', mmss(m.timeMs)], ['Time before your first answer', m.readMs == null ? '—' : mmss(m.readMs)], ['Times you opened it', m.visits], ['Answers you picked, in order', m.trail.length ? m.trail.map(ansText).join(' → ') : 'none'], ['Your final answer', ansText(m.final)], ['Correct answer', m.answer == null ? 'not known yet' : ansText(m.answer)], ['Options you paused on', m.hoverOpts.length ? m.hoverOpts.map(ansText).join(', ') : 'none'], ['Time away from the test window', mmss(m.focusLostMs)], ['Time with no activity', mmss(m.idleMs)]];
   const dl = el('dl'); for (const [k, v] of facts) dl.append(el('dt', null, k), el('dd', null, v)); d.append(dl);
   if (m.patterns.length) d.append(el('p', 'tags', m.patterns.map((p) => PATTERN[p] || p).join(' · ')));
   const v = q.fp ? H.verdicts.get(q.fp) : null;
@@ -446,7 +453,7 @@ function showQuestion(r, m, q, lab) {
     d.append(row);
   }
   if (q.stem) d.append(el('p', 'stem', q.stem));
-  if (q.solution) d.append(el('p', 'muted', 'Solution: ' + q.solution));
+  if (q.solution) { d.append(el('h4', null, 'Explanation')); d.append(el('p', 'muted sol', q.solution)); }
 }
 const SEC_NAME = { q: 'Quant', v: 'Verbal', di: 'Data Insights' };
 function renderScores() {
@@ -932,7 +939,7 @@ function openQuestion(r) {
   body.append(el('p', 'muted', [r.topic, r.subtopic, r.difficulty, r.rec.meta?.mock, r.date ? new Date(r.date).toLocaleString() : ''].filter(Boolean).join(' · ')));
   if (r.img) { const im = el('img', 'shot'); im.src = r.img; im.alt = 'Screenshot of the question as you saw it'; body.append(im); }
   else if (r.lazy) body.append(lazyImg(r.lazy, 'shot', 'Screenshot of the question as you saw it'));
-  const facts = [['Your answer', ansText(r.m.final)], ['Correct answer', ansText(r.m.answer ?? r.q.answer)], ['Answer path', (r.m.trail || []).map(ansText).join(' → ') || '—'], ['Time', mmss(r.m.timeMs)], ['Reading before first answer', r.m.readMs == null ? '—' : mmss(r.m.readMs)], ['Visits', r.m.visits ?? '—']];
+  const facts = [['Your final answer', ansText(r.m.final)], ['Correct answer', (r.m.answer ?? r.q.answer) == null ? 'not known yet' : ansText(r.m.answer ?? r.q.answer)], ['Answers you picked, in order', (r.m.trail || []).map(ansText).join(' → ') || 'none'], ['Total time on this question', mmss(r.m.timeMs)], ['Time before your first answer', r.m.readMs == null ? '—' : mmss(r.m.readMs)], ['Times you opened it', r.m.visits ?? '—']];
   const dl = el('dl'); for (const [k, v] of facts) dl.append(el('dt', null, k), el('dd', null, v)); body.append(dl);
   if ((r.m.patterns || []).length) body.append(el('p', 'tags', r.m.patterns.map((p) => PATTERN[p] || p).join(' · ')));
   const v = r.q.fp ? H.verdicts.get(r.q.fp) : null;

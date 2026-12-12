@@ -103,18 +103,18 @@ img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transp
 @media(max-width:860px){.sheetwrap{grid-template-columns:minmax(0,1fr)}}
 .paper{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:18px}
 .paper h2{font-size:clamp(24px,3vw,32px)}#sheet-sub{margin:4px 0 14px;font-size:14px}
-.sheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px}
-.q{position:relative;display:grid;justify-items:center;gap:2px;padding:8px 2px 6px;min-height:92px;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
+.sheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.q{position:relative;display:grid;justify-items:start;text-align:left;gap:2px;padding:10px 12px 12px;min-height:92px;border:1px solid var(--line);border-left:6px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);overflow:hidden;font:inherit;cursor:pointer}.q.right{border-left-color:#2fa866}.q.wrong{border-left-color:var(--wrong)}.q.pending{border-left-color:var(--muted)}.q.skip{border-left-style:dashed}.q:hover,.q:focus-visible{border-color:var(--omr)}.q .res{font-weight:700;font-size:14px}.q.right .res{color:#2fa866}.q.wrong .res{color:var(--wrong)}.q .ans{font-size:13px}
 .q::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:calc(var(--t,0)*100%);background:var(--omr)}
-.qn{font:700 13px "IBM Plex Sans Condensed",sans-serif;color:var(--omr)}
+.qn{font:700 13px "IBM Plex Sans Condensed",sans-serif;color:var(--muted)}
 .bub{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;border:2px solid var(--omr);font:700 15px "IBM Plex Sans Condensed",sans-serif;color:var(--omr)}
 .q.right .bub{background:var(--right);border-color:var(--right);color:var(--bg)}
 .q.wrong .bub{border-color:var(--wrong);color:var(--wrong);background:repeating-linear-gradient(45deg,transparent 0 6px,color-mix(in srgb,var(--wrong) 18%,transparent) 6px 8px)}
 .q.pending .bub{border-style:dashed}.q.skip .bub{color:transparent}
-.qt{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.chg{position:absolute;top:4px;right:6px;font-size:11px;color:var(--omr);font-weight:600}
-.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;margin-top:12px;color:var(--muted)}
+.qt{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}.chg{font-size:12px;color:var(--omr);font-weight:600}
+.legend{font-size:14px;margin:12px 0 0;color:var(--muted);max-width:70ch}
 #qdetail h3{font-size:20px;margin-bottom:8px}#qdetail dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin:0;font-size:14px}
-#qdetail dt{color:var(--muted)}#qdetail dd{margin:0}.tags{color:var(--wrong);font-weight:600;font-size:14px}.stem{font-size:14px;max-height:12em;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--line);padding-top:8px}
+#qdetail dt{color:var(--muted)}#qdetail dd{margin:0}.tags{color:var(--wrong);font-weight:600;font-size:14px}.sol{font-size:14px;max-height:12em;overflow:auto;white-space:pre-wrap}.stem{font-size:14px;max-height:12em;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--line);padding-top:8px}
 select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px;max-width:100%}
 </style>
 <section id="empty" class="band"><div class="wrap sheetwrap">
@@ -122,13 +122,12 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
     <h2>Your first answer sheet appears here</h2>
     <p class="muted">Practise with the extension on, then choose your MockTracker folder above. Each section becomes a sheet like this one.</p>
     <div class="sheet" aria-hidden="true">
-      <div class="q right"><span class="qn">1</span><span class="bub">B</span><span class="qt">1:12</span></div>
-      <div class="q wrong" style="--t:.9"><span class="qn">2</span><span class="bub">C</span><span class="qt">3:40</span><span class="chg">↺2</span></div>
-      <div class="q skip" style="--t:.1"><span class="qn">3</span><span class="bub">·</span><span class="qt">0:20</span></div>
-      <div class="q right" style="--t:.4"><span class="qn">4</span><span class="bub">D</span><span class="qt">1:35</span></div>
-      <div class="q pending" style="--t:.5"><span class="qn">5</span><span class="bub">42</span><span class="qt">2:02</span></div>
+      <div class="q right" style="--t:.3"><span class="qn">Question 1</span><span class="res">Right</span><span class="ans">You answered B</span><span class="qt">1:12</span></div>
+      <div class="q wrong" style="--t:.9"><span class="qn">Question 2</span><span class="res">Wrong</span><span class="ans">You answered C, correct is A</span><span class="qt">3:40</span><span class="chg">Changed answer 2 times</span></div>
+      <div class="q skip" style="--t:.1"><span class="qn">Question 3</span><span class="res">Left unanswered</span><span class="qt">0:20</span></div>
+      <div class="q pending" style="--t:.5"><span class="qn">Question 4</span><span class="res">Correct answer not known yet</span><span class="ans">You answered D</span><span class="qt">2:02</span></div>
     </div>
-    <p class="muted" style="font-size:13px">Example sheet.</p>
+    <p class="muted" style="font-size:13px">Example, not your data.</p>
   </div>
 </div></section>
 
@@ -186,10 +185,10 @@ select{min-height:44px;border-radius:8px;border:1.5px solid var(--line);backgrou
 
 <main id="main" hidden>
 <section class="band"><div class="wrap">
-  <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px"><label for="pick" class="muted">Section</label><select id="pick"></select></div>
+  <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px"><label for="pick" class="muted">Choose a practice session</label><select id="pick"></select></div>
   <div class="sheetwrap">
     <div class="paper"><h2 id="sheet-title"></h2><p id="sheet-sub" class="muted"></p><div id="sheet" class="sheet"></div>
-      <div class="legend"><span>● filled: right</span><span>⊘ crossed: wrong</span><span>◌ dashed: no answer key yet</span><span>○ empty: skipped</span><span>↺ answer changes</span><span>pink line: time</span></div></div>
+      <p class="legend">Each box is one question. A green edge means right, red means wrong, grey means the correct answer is not known yet, and an empty box means you left it unanswered. The bar under each box shows how long it took compared with the other questions. Click a box to see how you worked through it.</p></div>
     <div class="paper" id="qdetail" aria-live="polite"></div>
   </div>
 </div></section>

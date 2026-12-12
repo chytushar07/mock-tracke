@@ -54,7 +54,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   assert.deepEqual(errors.filter((e) => !/favicon|status of 404/.test(e)), [], 'no errors after upload');
   assert.ok(await page.locator('#sheet .q').count() >= 18);
   await page.locator('#sheet .q').first().click();
-  assert.match(await page.textContent('#qdetail'), /Answer path/);
+  assert.match(await page.textContent('#qdetail'), /Answers you picked, in order/);
   assert.ok(await page.locator('#topics tbody tr').count() > 5);
   assert.ok(await page.locator('#trend polyline').count() >= 2);
   // score dashboard (SPEC §10): timing per section, why-wrong bars, typed-in scores
@@ -114,7 +114,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   assert.ok(wrongCards > 0 && wrongCards === await page.locator('#bank .qcard').count(), 'filter shows only wrong answers');
   await page.selectOption('#f-status', '');
   await page.locator('#bank .qcard').first().click();
-  assert.equal(await page.isVisible('#qdialog'), true); assert.match(await page.textContent('#qdialog'), /Answer path/);
+  assert.equal(await page.isVisible('#qdialog'), true); assert.match(await page.textContent('#qdialog'), /Answers you picked, in order/);
   await page.click('#qdialog-close'); assert.equal(await page.isVisible('#qdialog'), false);
   await page.fill('#f-q', 'zzzz-no-such-text'); await page.waitForTimeout(400);
   assert.match(await page.textContent('#bank-sum'), /No questions match/); await page.fill('#f-q', ''); await page.waitForTimeout(400);
