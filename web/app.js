@@ -1,6 +1,7 @@
 // Mock Tracker website: upload PNGs -> decode -> history -> Claude labels + reports.
 import { decode } from './codec/mtpng.js';
 import { History } from './codec/history.js';
+import { validScore, projection, causes, timing, isTotal, DEFAULT_TARGET } from './codec/score.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e; };
@@ -74,7 +75,7 @@ function idb() { return new Promise((res, rej) => { const r = indexedDB.open('mo
 async function idbGet(k) { try { const d = await idb(); return await new Promise((res) => { const q = d.transaction('kv').objectStore('kv').get(pkey(k)); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); } catch { return undefined; } }
 async function idbSet(k, v) { try { const d = await idb(); await new Promise((res) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, pkey(k)); t.oncomplete = res; t.onerror = res; }); } catch { /* private mode */ } }
 const saveLocal = () => {
-  const st = clean({ labels: [...H.labels.entries()], reports: H.reports, verdicts: [...H.verdicts.entries()] });
+  const st = clean({ labels: [...H.labels.entries()], reports: H.reports, verdicts: [...H.verdicts.entries()], scores: H.scores, target: H.target == null ? null : { value: H.target, at: H.targetAt } });
   if (store) { clearTimeout(pushTimer); pushTimer = setTimeout(() => store.putState(st).then(() => note('info', `Drive: saved topics/answer checks/reports (${st.labels.length} labels, ${st.reports.length} reports)`), (e) => note('error', 'Drive: could not save topics/reports: ' + e.message)), 1500); } // Drive keeps it too
   return idbSet('state', st);
 };
@@ -85,6 +86,8 @@ function applyState(st, onlyMissing = false) { // onlyMissing: this browser's co
   const seen = new Set(H.reports.map((r) => r.at));
   for (const r of st.reports || []) if (!seen.has(r.at)) H.reports.push(r);
   H.reports.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  H.mergeScores(st.scores);
+  if (st.target && Number.isInteger(st.target.value) && (!H.targetAt || String(st.target.at || '') > String(H.targetAt))) { H.target = st.target.value; H.targetAt = st.target.at || null; }
 }
 async function saveVerdicts(list) {
   const touched = new Set();
@@ -105,6 +108,7 @@ async function loadAll() {
     else if (id.startsWith('v_')) { verdictBuckets.set(id.slice(2), { ...(v.m || {}) }); for (const [fp, x] of Object.entries(v.m || {})) state.verdicts.push([fp, x]); }
     else if (id.startsWith('p_')) state.pending.push([id.slice(2), v.patches || []]);
     else if (id.startsWith('r_')) state.reports.push(v);
+    else if (id === 'scores') { state.scores = v.list || []; state.target = v.target ?? null; state.targetAt = v.targetAt ?? null; }
   }
   state.reports.sort((a, b) => String(a.at).localeCompare(String(b.at)));
   H = History.fromJSON(state);
@@ -121,6 +125,8 @@ async function saveLabels(list) {
   if (col) for (const b of touched) await col.doc('l_' + b).set({ m: labelBuckets.get(b) });
   else await saveLocal();
 }
+
+async function saveScores() { if (col) await col.doc('scores').set(clean({ list: H.scores, target: H.target, targetAt: H.targetAt || null })); else await saveLocal(); }
 
 // ---------- upload ----------
 async function filesFromDrop(dt) {
@@ -388,7 +394,7 @@ function render() {
   $('#labelbtn').textContent = `Classify ${waiting.toLocaleString()} question(s) by topic`;
   if (!selected && all.length) selected = all.at(-1).meta.sid;
   if (bankState) renderBank(); // undefined on the very first render, before the bank code below has run
-  renderSessionPicker(all); renderSheet(); renderTopics(agg); renderPatterns(agg); renderTrend(agg); renderReports(); renderHealth(all, agg);
+  renderSessionPicker(all); renderSheet(); renderTopics(agg); renderPatterns(agg); renderTrend(agg); renderReports(); renderHealth(all, agg); renderScores(); renderTiming();
   $('#verifybtn').hidden = !aiReady() || H.toVerify(1).length === 0;
   $('#reportbtn').disabled = !aiReady() || !selected;
   $('#copybtn').disabled = !selected;
@@ -442,17 +448,88 @@ function showQuestion(r, m, q, lab) {
   if (q.stem) d.append(el('p', 'stem', q.stem));
   if (q.solution) d.append(el('p', 'muted', 'Solution: ' + q.solution));
 }
+const SEC_NAME = { q: 'Quant', v: 'Verbal', di: 'Data Insights' };
+function renderScores() {
+  const target = H.target ?? DEFAULT_TARGET;
+  if (document.activeElement !== $('#sc-target')) $('#sc-target').value = target;
+  const live = H.liveScores(); const p = projection(live, target);
+  const proj = $('#sc-proj'); proj.textContent = '';
+  if (!p) proj.append(live.length ? 'Only other providers\' mocks so far. The projection uses official practice exams only, because only they are scored on the real scale.' : 'Add your mock scores below. Official practice exams set the projection; other mocks are shown but not counted.');
+  else {
+    const last = Math.min(3, p.n);
+    proj.append('Projected ', el('b', null, p.projected), ` (${p.low === p.high ? 'from' : `range ${p.low}–${p.high}, mean of`} your last ${last} official mock${last > 1 ? 's' : ''}). `);
+    proj.append(el('br'), p.gap > 0 ? `${p.gap} points below your ${target} target` : `At or above your ${target} target`);
+    if (p.n > 1) proj.append(`, ${p.trendPerMock >= 0 ? '+' : ''}${p.trendPerMock} per mock lately`);
+    proj.append('.');
+    if (p.weakest) proj.append(` Weakest section in your latest full report: ${SEC_NAME[p.weakest]}. All three count equally, so it caps your total.`);
+    if (p.other) proj.append(el('span', 'muted', ` ${p.other} other-provider mock(s) shown as hollow dots, not counted.`));
+  }
+  const list = $('#sc-list'); list.textContent = '';
+  for (const sc of live.slice().reverse()) {
+    const row = el('div');
+    const secs = ['q', 'v', 'di'].filter((k) => Number.isInteger(sc[k])).map((k) => `${SEC_NAME[k]} ${sc[k]}`).join(' · ');
+    row.append(el('span', null, `${sc.date} · ${sc.kind === 'official' ? 'Official' : 'Other'}${sc.provider ? ' (' + sc.provider + ')' : ''} · ${sc.total}${secs ? ' · ' + secs : ''}`));
+    const del = el('button', null, 'Delete'); del.type = 'button'; del.onclick = async () => { H.removeScore(sc.id); await saveScores(); renderScores(); };
+    row.append(del); list.append(row);
+  }
+  drawScores(live, target);
+}
+function drawScores(live, target) {
+  const s = $('#sc-chart');
+  const draw = () => {
+    const W = s.clientWidth, Hh = s.clientHeight; if (!W) return;
+    if (!live.length) { s.innerHTML = `<text x="16" y="40" class="axis">Your scores appear here as you add them.</text>`; return; }
+    const ts = live.map((x) => Date.parse(x.date)); const t0 = Math.min(...ts), t1 = Math.max(...ts);
+    const vals = [...live.map((x) => x.total), target]; const lo = Math.max(205, Math.floor((Math.min(...vals) - 40) / 50) * 50), hi = Math.min(805, Math.ceil((Math.max(...vals) + 40) / 50) * 50);
+    const x = (d) => (t1 === t0 ? W / 2 : 48 + ((Date.parse(d) - t0) / (t1 - t0)) * (W - 72)), y = (v) => 14 + (1 - (v - lo) / (hi - lo)) * (Hh - 40);
+    let out = '';
+    for (let v = lo; v <= hi; v += 50) out += `<line x1="44" x2="${W - 16}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="40" y="${y(v) + 4}" class="axis" text-anchor="end">${v}</text>`;
+    out += `<line x1="44" x2="${W - 16}" y1="${y(target)}" y2="${y(target)}" stroke="var(--right)" stroke-width="2" stroke-dasharray="6 4"/><text x="${W - 18}" y="${y(target) - 6}" class="axis" text-anchor="end">target ${target}</text>`;
+    const off = live.filter((z) => z.kind === 'official');
+    if (off.length > 1) out += `<polyline fill="none" stroke="var(--ink)" stroke-width="2.5" points="${off.map((z) => `${x(z.date)},${y(z.total)}`).join(' ')}"/>`;
+    for (const z of live) out += z.kind === 'official'
+      ? `<circle cx="${x(z.date)}" cy="${y(z.total)}" r="5" fill="var(--ink)"><title>${z.date}: ${z.total} official</title></circle>`
+      : `<circle cx="${x(z.date)}" cy="${y(z.total)}" r="5" fill="var(--paper)" stroke="var(--muted)" stroke-width="2"><title>${z.date}: ${z.total} ${z.provider || 'other provider'}</title></circle>`;
+    const dates = [...new Set(live.map((z) => z.date))]; const step = Math.ceil(dates.length / Math.max(2, Math.floor(W / 90)));
+    out += dates.filter((_, i) => i % step === 0).map((d) => `<text x="${x(d)}" y="${Hh - 8}" class="axis" text-anchor="middle">${d.slice(5)}</text>`).join('');
+    s.innerHTML = out;
+  };
+  s._draw = draw; draw();
+  if (!s._ro) { s._ro = new ResizeObserver(() => s._draw()); s._ro.observe(s); }
+}
+function renderTiming() {
+  const rows = []; for (const { rec, m } of H.rows()) rows.push({ key: `${rec.meta.exam || 'OTHER'}|${rec.meta.section || 'na'}`, sid: rec.meta.sid, i: m.i, nInSession: rec.metrics.length, m });
+  const t = timing(rows); const box = $('#timing'); box.textContent = '';
+  const oneExam = new Set(Object.keys(t).map((k) => k.split('|')[0])).size <= 1;
+  const keys = Object.keys(t).filter((k) => t[k].n >= 5).sort((a, b) => t[b].n - t[a].n);
+  if (!keys.length) { box.append(el('p', 'muted', 'Timing appears after a few recorded questions.')); return; }
+  for (const k of keys) {
+    const v = t[k]; const [ex, sec] = k.split('|');
+    const d = el('div', 'tm'); d.append(el('h3', null, `${oneExam ? '' : ex + ' '}${sec === 'na' ? 'Other' : sec} · ${v.n} questions`));
+    const ul = el('ul'); const li = (text, flag) => { const e = el('li', flag ? 'flag' : null, text); ul.append(e); };
+    li(`Median ${mmss(v.medianS * 1000)} per question${v.paceS ? ` vs pace ${mmss(v.paceS * 1000)}` : ''}`, v.paceS && v.medianS > v.paceS);
+    if (v.overPace != null) li(`${pct(v.overPace)} took over 1.5× pace`, v.overPace > 0.15);
+    if (v.fastAcc != null || v.slowAcc != null) li(`Right at or under pace: ${pct(v.fastAcc)} · over 1.5× pace: ${pct(v.slowAcc)}${v.slowAcc != null && v.fastAcc != null && v.slowAcc < v.fastAcc ? ' (long questions pay off less: guess and move on sooner)' : ''}`, v.slowAcc != null && v.fastAcc != null && v.slowAcc < v.fastAcc);
+    if (v.sinks) li(`${v.sinks} time sink(s) (over 2.5× your median), ${pct(v.sinkAcc)} right`, v.sinkAcc != null && v.sinkAcc < 0.5);
+    if (v.endAcc != null && v.restAcc != null) li(`Last 5 questions of a section: ${pct(v.endAcc)} right vs ${pct(v.restAcc)} earlier`, v.endAcc < v.restAcc - 0.1);
+    d.append(ul); box.append(d);
+  }
+}
 function renderTopics(agg) {
   const tb = $('#topics tbody'); tb.textContent = '';
   const oneExam = new Set(Object.keys(agg.byTopic).map((k) => k.split('|')[0])).size <= 1; // one exam: show just the section
   const rows = Object.entries(agg.byTopic).map(([k, v]) => ({ k: k.split('|'), ...v })).filter((r) => r.n >= 1)
     .sort((a, b) => (b.priority - a.priority) || (b.n - a.n)).slice(0, 40);
   const maxP = Math.max(1, ...rows.map((r) => r.priority));
+  const why = causes([...H.rows()].map(({ rec, m, topic, subtopic }) => ({ key: `${rec.meta.exam || 'OTHER'}|${rec.meta.section || 'na'}|${topic || 'Unlabeled'}${subtopic ? '|' + subtopic : ''}`, m })));
   for (const r of rows) {
     const tr = el('tr');
     const name = el('td', null, r.k.slice(2).join(' · ')); if (r.lowData) name.append(el('span', 'low', ' few questions'));
     const sec = r.k[1] === 'na' ? 'Other' : r.k[1];
     tr.append(el('td', null, oneExam ? sec : `${r.k[0]} ${sec}`), name, el('td', 'num', r.n), el('td', 'num', pct(r.accuracy)), el('td', 'num', pct(r.smoothed)), el('td', 'num', mmss(r.avgTimeS * 1000)));
+    const c = why[r.k.join('|')]; const wtd = el('td');
+    if (c?.wrong) { const w = el('span', 'why'); for (const kind of ['concept', 'time', 'careless']) if (c[kind]) { const seg = el('i', 'c-' + kind); seg.style.width = (c[kind] / c.wrong) * 100 + '%'; w.append(seg); } w.title = `${c.wrong} wrong or skipped: ${c.concept} didn't know, ${c.time} time, ${c.careless} changed away from the right answer`; wtd.append(w); }
+    tr.append(wtd);
     const bar = el('td'); const b = el('i', 'bar'); b.style.width = (r.priority / maxP) * 100 + '%'; bar.append(b); bar.title = `≈${r.priority} marks lost`; tr.append(bar);
     tb.append(tr);
   }
@@ -541,6 +618,23 @@ function renderReports() {
   $('#reportbtn').addEventListener('click', writeReport);
   $('#labelbtn').addEventListener('click', labelAll);
   $('#verifybtn').addEventListener('click', verifyKeys);
+  $('#sc-date').value = new Date().toISOString().slice(0, 10);
+  $('#sc-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const num = (id) => { const v = $(id).value.trim(); return v === '' ? undefined : Number(v); };
+    const sc = { id: (crypto.randomUUID?.() || String(Date.now()) + Math.random()), date: $('#sc-date').value, kind: $('#sc-kind').value, total: num('#sc-total'), q: num('#sc-q'), v: num('#sc-v'), di: num('#sc-di'), at: new Date().toISOString() };
+    const prov = $('#sc-provider').value.trim(); if (prov) sc.provider = prov.slice(0, 60);
+    for (const k of ['q', 'v', 'di']) if (sc[k] === undefined) delete sc[k];
+    const chk = validScore(sc); if (!chk.ok) { $('#sc-err').textContent = 'Not added: ' + chk.errors.join('; ') + '.'; return; }
+    $('#sc-err').textContent = ''; H.setScore(sc); await saveScores();
+    for (const id of ['#sc-total', '#sc-q', '#sc-v', '#sc-di', '#sc-provider']) $(id).value = '';
+    note('info', `Score added: ${sc.date} ${sc.kind} ${sc.total}`); renderScores();
+  });
+  $('#sc-target').addEventListener('change', async () => {
+    const v = Number($('#sc-target').value);
+    if (!isTotal(v)) { $('#sc-err').textContent = 'Target must be a real GMAT score: 205–805, ending in 5.'; $('#sc-target').value = H.target ?? DEFAULT_TARGET; return; }
+    $('#sc-err').textContent = ''; H.target = v; H.targetAt = new Date().toISOString(); await saveScores(); renderScores();
+  });
   // ---- remembered folder + auto-sync (GitHub Pages in Chrome/Edge; not possible inside the claude.ai frame) ----
   if (window.showDirectoryPicker && window === top) {
     $('#remember').hidden = false;

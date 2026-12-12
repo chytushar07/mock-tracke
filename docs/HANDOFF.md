@@ -236,8 +236,9 @@ Folder sync also uploads new and changed files to Drive, through `uploader.js`.
 - **Your recordings:** a status line, buttons, the Drive link, "Add images by hand" (folded).
 - **Question bank:** one card per question (grouped by fingerprint), with all attempts, picture, result pill, topic, subtopic, difficulty, time, changes, date. Filters: search, exam, section, topic, difficulty, result, sort. The headline count follows the filters ("54 of 203"). The detail view has the picture, options, answer and explanation behind "Show answer", the timeline, and topic correction.
 - **Section view:** an OMR-style sheet of bubbles (filled = right, crossed = wrong, dashed = no key, empty = skipped, pink line = time), and the question timeline.
+- **Score line and Timing** (SPEC §10): typed-in mock scores (GMAT Focus scale, official vs other provider), projection from the last 3 official mocks with range, gap to target (default 745), trend, weakest section; timing per section vs GMAT pace (45 min for 21/23/20 questions), over-pace share, accuracy fast vs slow, sinks, last 5 vs rest. Scores live with labels/reports (browser, Drive state, claude.ai db doc `scores`).
 - **Coach's report** (Claude), with earlier reports kept.
-- **Topics costing you the most marks:** "Adjusted" shrinks small samples toward the section average. Ranked by estimated marks lost.
+- **Topics costing you the most marks:** "Adjusted" shrinks small samples toward the section average. Ranked by estimated marks lost. "Why wrong" bar: didn't know / time (sink, rush, skipped) / changed away from the right answer.
 - **Error patterns. Weekly accuracy. "Problems in your recordings"** (only when there are problems, with "Report on GitHub").
 - **Settings & help** (folded): Claude key, **Ask for a change** (becomes a GitHub issue, with an optional screen recording and files), and **Activity log** (copy/download/clear; every Drive load, folder read, uploaded file with its result, error and page error).
 
@@ -290,7 +291,7 @@ node --test test/e2e/e2e-v2.test.mjs                                    # extens
 2. Bump `extension/manifest.json` if the extension changed. Bump `adapters.json` `version` if site settings changed.
 3. Update `AGENTS.md` **Status and Log** (required by `CLAUDE.md`).
 4. Commit with the attribution lines and push to `main`. Pages updates in about a minute.
-5. Copy the changed extension files to Tushar's laptop (`Downloads\mock-tracke-main\extension`) and ask him to reload. Siddhi re-downloads the zip.
+5. Extension: nothing to copy. Both laptops pull the new release themselves (SPEC §8.2).
 6. Republish the claude.ai copy if `web/` changed.
 7. If `Code.gs` changed, ask the owner to paste and deploy a **New version**.
 

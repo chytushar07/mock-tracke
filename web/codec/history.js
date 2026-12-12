@@ -23,7 +23,7 @@ function add(s, r) {
 const finish = (s) => ({ n: s.n, attempted: s.attempted, accuracy: s.judged ? +(s.correct / s.judged).toFixed(3) : null, avgTimeS: s.n ? Math.round(s.timeMs / s.n / 1000) : 0, changesPerQ: s.n ? +(s.changes / s.n).toFixed(2) : 0, patterns: s.patterns });
 
 export class History {
-  constructor() { this.byId = new Map(); this.labels = new Map(); this.pending = new Map(); this.reports = []; this.verdicts = new Map(); }
+  constructor() { this.byId = new Map(); this.labels = new Map(); this.pending = new Map(); this.reports = []; this.verdicts = new Map(); this.scores = []; this.target = null; }
 
   /** Compact a full or core decode into a stored session record. */
   static compact(decoded) {
@@ -211,6 +211,13 @@ export class History {
     return { byTopic: topics, byPattern, byExamSection: sections, trend: fin(trend), disputed };
   }
 
+  /** Typed-in mock scores (SPEC §10): add or replace by id; remove by id. */
+  setScore(sc) { this.scores = this.scores.filter((x) => x.id !== sc.id); this.scores.push(sc); this.scores.sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))); }
+  removeScore(id, at = new Date().toISOString()) { this.setScore({ id, deleted: true, at }); } // kept as a marker so other devices drop it too
+  liveScores() { return this.scores.filter((x) => !x.deleted); }
+  /** Merge saved scores: newest edit (`at`) wins per id. */
+  mergeScores(list) { for (const x of list || []) { if (!x?.id) continue; const o = this.scores.find((y) => y.id === x.id); if (!o || String(x.at || '') >= String(o.at || '')) this.setScore(x); } }
+
   addReport(sid, text, summary) { this.reports.push({ sid, at: new Date().toISOString(), summary: String(summary || text || '').slice(0, 1500) }); }
 
   /** Compact, bounded JSON for Claude. */
@@ -254,11 +261,12 @@ export class History {
     return input;
   }
 
-  toJSON() { return { v: 1, sessions: [...this.byId.values()], labels: [...this.labels.entries()], pending: [...this.pending.entries()], reports: this.reports, verdicts: [...this.verdicts.entries()] }; }
+  toJSON() { return { v: 1, sessions: [...this.byId.values()], labels: [...this.labels.entries()], pending: [...this.pending.entries()], reports: this.reports, verdicts: [...this.verdicts.entries()], scores: this.scores, target: this.target, targetAt: this.targetAt || null }; }
   static fromJSON(o) {
     const h = new History(); if (!o) return h;
     for (const r of o.sessions || []) h.byId.set(r.meta.sid, History.tidy(r)); // saved before a fix: tidy again
     h.labels = new Map(o.labels || []); h.pending = new Map(o.pending || []); h.reports = o.reports || []; h.verdicts = new Map(o.verdicts || []);
+    h.scores = Array.isArray(o.scores) ? o.scores : []; h.target = Number.isInteger(o.target) ? o.target : null; h.targetAt = o.targetAt || null;
     return h;
   }
 }

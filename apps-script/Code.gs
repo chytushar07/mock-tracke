@@ -8,7 +8,7 @@
  * and an upload rewrites only its own month, so the log stays fast however long the history gets.
  *
  * Actions: list {known:{month:rev}} · have {files:[{path,sha256}]} · put {files:[{path,sha256,data}]} (≤ ~10 MB)
- *          get {paths} · getState · putState (merged, never overwritten). Nothing can be deleted through it.
+ *          get {paths} · getState · putState (merged, never overwritten; scores by id, newest edit wins). Nothing can be deleted through it.
  * Same content is never stored twice; a changed file keeps its old copy in _versions/; a file you bin in Drive
  * is remembered as removed and not uploaded again from the laptop.
  * NOTE: name + passcode keep friends' files apart; they are not strong security.
@@ -151,7 +151,9 @@ function doPost(e) {
         var st = readJson_(person, 'dashboard-state.json', null), cur = st.data || {}, inc = req.state || {};
         var mergeMap = function (a, b) { var m = {}; (a || []).forEach(function (x) { m[x[0]] = x[1]; }); (b || []).forEach(function (x) { m[x[0]] = x[1]; }); return Object.keys(m).map(function (k) { return [k, m[k]]; }); };
         var reports = {}; (cur.reports || []).concat(inc.reports || []).forEach(function (r) { reports[r.at] = r; });
-        st.data = { labels: mergeMap(cur.labels, inc.labels), verdicts: mergeMap(cur.verdicts, inc.verdicts), reports: Object.keys(reports).sort().map(function (k) { return reports[k]; }), at: new Date().toISOString() };
+        var scores = {}; (cur.scores || []).concat(inc.scores || []).forEach(function (x) { if (x && x.id && (!scores[x.id] || String(x.at || '') >= String(scores[x.id].at || ''))) scores[x.id] = x; }); // newest edit wins; deletions are kept as {id, deleted, at}
+        var target = cur.target || null; if (inc.target && (!target || String(inc.target.at || '') >= String(target.at || ''))) target = inc.target;
+        st.data = { labels: mergeMap(cur.labels, inc.labels), verdicts: mergeMap(cur.verdicts, inc.verdicts), reports: Object.keys(reports).sort().map(function (k) { return reports[k]; }), scores: Object.keys(scores).map(function (k) { return scores[k]; }), target: target, at: new Date().toISOString() };
         writeJson_(person, st, 'dashboard-state.json');
         return out_({ ok: true });
       }

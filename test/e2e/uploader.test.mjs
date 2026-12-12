@@ -163,4 +163,12 @@ test('Drive script: the old single log moves into monthly logs; a device gets on
   call({ action: 'putState', state: { labels: [['fp2', { topic: 'Geometry' }]], reports: [{ at: '2' }] } });
   const st = call({ action: 'getState' }).state;
   assert.deepEqual(st.labels.map((x) => x[0]).sort(), ['fp1', 'fp2']); assert.equal(st.reports.length, 2);
+  // typed-in mock scores (SPEC §10): merged by id, newest edit wins, deletions stick; target newest wins
+  call({ action: 'putState', state: { scores: [{ id: 'a', date: '2026-12-01', kind: 'official', total: 645, at: '2026-12-01T00:00:00Z' }, { id: 'b', date: '2026-12-02', kind: 'other', total: 705, at: '2026-12-02T00:00:00Z' }], target: { value: 745, at: '2026-12-01T00:00:00Z' } } });
+  call({ action: 'putState', state: { scores: [{ id: 'b', deleted: true, at: '2026-12-03T00:00:00Z' }, { id: 'a', date: '2026-12-01', kind: 'official', total: 600, at: '2026-11-01T00:00:00Z' }], target: { value: 755, at: '2026-12-05T00:00:00Z' } } });
+  call({ action: 'putState', state: { labels: [] } }); // a device without scores keeps them
+  const st2 = call({ action: 'getState' }).state;
+  assert.equal(st2.scores.find((x) => x.id === 'a').total, 645, 'an older edit does not win');
+  assert.equal(st2.scores.find((x) => x.id === 'b').deleted, true);
+  assert.equal(st2.target.value, 755); assert.equal(st2.labels.length, 2);
 });
