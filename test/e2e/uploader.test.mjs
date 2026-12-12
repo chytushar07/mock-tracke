@@ -13,7 +13,7 @@ function fakeAppsScript() {
   let nextId = 1; const all = new Map();
   const signed = (buf) => [...new Int8Array(buf.buffer, buf.byteOffset, buf.length)];
   const iter = (list) => { let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; };
-  const mkFile = (parent, name, bytes, mime) => { const f = { id: 'f' + nextId++, name, bytes: Buffer.from(bytes), mime, parent, getId: () => f.id, getName: () => f.name, setName: (n) => { f.name = n; }, moveTo: (p) => { f.parent = p; }, setContent: (t) => { f.bytes = Buffer.from(t); }, getBlob: () => ({ getDataAsString: () => f.bytes.toString('utf8') }) }; all.set(f.id, f); return f; };
+  const mkFile = (parent, name, bytes, mime) => { const f = { id: 'f' + nextId++, name, bytes: Buffer.from(bytes), mime, parent, trashed: false, isTrashed: () => f.trashed, getId: () => f.id, getName: () => f.name, setName: (n) => { f.name = n; }, moveTo: (p) => { f.parent = p; }, setContent: (t) => { f.bytes = Buffer.from(t); }, getBlob: () => ({ getDataAsString: () => f.bytes.toString('utf8'), getBytes: () => signed(f.bytes) }) }; all.set(f.id, f); return f; };
   const mkFolder = (parent, name) => {
     const d = { id: 'd' + nextId++, name, parent, folder: true };
     Object.assign(d, {
@@ -27,11 +27,12 @@ function fakeAppsScript() {
   };
   const root = mkFolder(null, 'My Drive');
   const ctx = {
-    DriveApp: { getRootFolder: () => root, getFileById: (id) => all.get(id) },
+    DriveApp: { getRootFolder: () => root, getFileById: (id) => all.get(id), searchFiles: (q) => { assert.equal(q, 'trashed = true'); return iter([...all.values()].filter((x) => !x.folder && x.trashed)); } },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'sha256' },
       computeDigest: (_, x) => signed(crypto.createHash('sha256').update(typeof x === 'string' ? Buffer.from(x) : Buffer.from(x.map((b) => b & 255))).digest()),
       base64Decode: (s) => signed(Buffer.from(s, 'base64')),
+      base64Encode: (b) => Buffer.from(b.map((x) => x & 255)).toString('base64'),
       newBlob: (bytes, mime, name) => ({ bytes: Buffer.from(bytes.map((b) => b & 255)), mime, name }),
     },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ t, setMimeType() { return this; } }) },
@@ -39,7 +40,7 @@ function fakeAppsScript() {
   };
   vm.createContext(ctx); vm.runInContext(CODE, ctx);
   const pathOf = (x) => (x.parent ? pathOf(x.parent) + '/' + x.name : '');
-  return { post: (body) => ctx.doPost({ postData: { contents: body } }).t, files: () => [...all.values()].filter((x) => !x.folder).map((x) => pathOf(x)).sort() };
+  return { post: (body) => ctx.doPost({ postData: { contents: body } }).t, trash: (re) => { for (const x of all.values()) if (!x.folder && re.test(x.name)) x.trashed = true; }, files: () => [...all.values()].filter((x) => !x.folder).map((x) => pathOf(x)).sort() };
 }
 
 test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates skipped, odd names refused', async (t) => {
@@ -113,5 +114,38 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   assert.ok(gas.files().some((f) => /^\/MockTracker\/Tushar\/_versions\/index \(v1 \d{4}-\d{2}-\d{2}\)\.html$/.test(f)), gas.files().join('\n'));
   assert.equal(preflights, 0, 'simple requests only'); assert.equal(googleSignIn, 0, 'nobody signs in to Google');
   assert.equal(await page.isVisible('#drivelink'), true);
+  // she sets a topic; it is kept in Drive too
+  await page.locator('#sheet .q').first().click();
+  await page.selectOption('#qdetail select', { index: 2 });
+  await page.click('#qdetail button');
+  await page.waitForFunction(() => /set by you/.test(document.querySelector('#qdetail').textContent), null, { timeout: 5000 });
+  await page.waitForTimeout(2500);
+  const saved = JSON.parse(gas.post(JSON.stringify({ name: 'Tushar', code: '0705', action: 'getState' }))).state;
+  assert.ok(saved && saved.labels.some(([, l]) => l.source === 'user'), 'topic saved to Drive');
   assert.deepEqual(errors, []);
+
+  // another device / cleared cache, no folder at all: everything comes back from Drive
+  const ctx2 = await browser.newContext(); const p2 = await ctx2.newPage();
+  const errors2 = []; p2.on('pageerror', (e) => errors2.push(String(e)));
+  await p2.route('https://script.google.com/**', (route) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: gas.post(route.request().postData()) }));
+  await p2.goto('http://127.0.0.1:8768/');
+  await p2.click('.who-name:text("Tushar")'); await p2.fill('#who-code', '0705'); await p2.click('#who-form button[type=submit]');
+  await p2.waitForFunction(() => /comes from Google Drive/.test(document.querySelector('#storemsg').textContent), null, { timeout: 20000 });
+  assert.match(await p2.textContent('#storemsg'), /2 file\(s\), 2 downloaded now/); // section + question picture (index.html stays in Drive)
+  assert.equal(await p2.textContent('#kpi-sessions'), '1');
+  await p2.locator('#sheet .q').first().click();
+  assert.match(await p2.textContent('#qdetail'), /set by you/, 'her topic came back from Drive');
+  // next visit: nothing downloaded again; a file deleted in Drive disappears
+  gas.trash(/^Q1\.png$/);
+  await p2.reload();
+  await p2.waitForFunction(() => /comes from Google Drive/.test(document.querySelector('#storemsg').textContent), null, { timeout: 20000 });
+  assert.match(await p2.textContent('#storemsg'), /1 file\(s\), 0 downloaded now, 1 kept from your last visit/);
+  // Siddhi sees none of it
+  const p3 = await (await browser.newContext()).newPage();
+  await p3.route('https://script.google.com/**', (route) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: gas.post(route.request().postData()) }));
+  await p3.goto('http://127.0.0.1:8768/');
+  await p3.click('.who-name:text("Siddhi")'); await p3.fill('#who-code', '0507'); await p3.click('#who-form button[type=submit]');
+  await p3.waitForFunction(() => /comes from Google Drive/.test(document.querySelector('#storemsg').textContent), null, { timeout: 20000 });
+  assert.match(await p3.textContent('#storemsg'), /0 file\(s\)/);
+  assert.deepEqual(errors2, []);
 });

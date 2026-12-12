@@ -18,7 +18,7 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
 
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
-    if (u.pathname === '/drive-config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end("export const GOOGLE_CLIENT_ID='test.apps.googleusercontent.com'; export const AUTO_SYNC_MINUTES=5;"); }
+    if (u.pathname === '/drive-config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end("export const GOOGLE_CLIENT_ID='test.apps.googleusercontent.com'; export const AUTO_SYNC_MINUTES=5; export const UPLOAD_URL='';"); }
     const p = path.join(ROOT, u.pathname.replace(/^\/$/, '/index.html'));
     if (!p.startsWith(ROOT) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'content-type': p.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' }); fs.createReadStream(p).pipe(res);

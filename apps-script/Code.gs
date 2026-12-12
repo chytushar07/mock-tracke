@@ -5,8 +5,10 @@
  * The website sends {name, code, path, sha256, data(base64)}. The script checks the name + passcode,
  * then saves the file to Drive/MockTracker/<Name>/<path>. Same content is never stored twice; a changed
  * file keeps its old version in MockTracker/<Name>/_versions/.
- * NOTE: name + passcode keep friends' files apart. They are not strong security, because anyone with
- * this link and a passcode can add files. They can never read, list or delete files through it.
+ * The website also reads everything back from here (Drive is the record; the laptop folder is only a drop-off):
+ *   list → every file of that person; get → up to ~20 MB of files; getState/putState → what the website worked out
+ *   (topic labels, answer-key checks, reports) in MockTracker/<Name>/dashboard-state.json.
+ * NOTE: name + passcode keep friends' files apart; they are not strong security. Nothing can be deleted through it.
  */
 var ROOT = 'MockTracker';
 // SHA-256 of "mocktracker:<name lowercase>:<passcode>", the same as web/profiles.js
@@ -48,9 +50,47 @@ function doPost(e) {
   var req; try { req = JSON.parse(e.postData.contents); } catch (x) { return out_({ ok: false, error: 'bad request' }); }
   var name = who_(req);
   if (!name) return out_({ ok: false, error: 'wrong name or passcode' });
+  if (req.action === 'list') {
+    var person0 = personFolder_(name), idx0 = index_(person0), files = idx0.data.files;
+    // files moved to Drive's bin by hand are dropped (one search, not one call per file)
+    var binned = {}, bin = DriveApp.searchFiles('trashed = true'); while (bin.hasNext()) binned[bin.next().getId()] = true;
+    var drop = Object.keys(files).filter(function (p) { return binned[files[p].id]; });
+    if (drop.length) {
+      var l0 = LockService.getScriptLock(); l0.waitLock(30000);
+      try { idx0 = index_(person0); drop.forEach(function (p) { delete idx0.data.files[p]; }); saveIndex_(person0, idx0); files = idx0.data.files; } finally { l0.releaseLock(); }
+    }
+    return out_({ ok: true, folderUrl: person0.getUrl(), files: Object.keys(files).map(function (p) { return { path: p, sha256: files[p].sha, size: files[p].size, version: files[p].version || 1 }; }) });
+  }
+  if (req.action === 'get') {
+    var person1 = personFolder_(name), idx1 = index_(person1), sent = [], gone = [], total = 0;
+    (req.paths || []).forEach(function (p) {
+      var r = idx1.data.files[p]; if (!r || total > 20e6) return;
+      try {
+        var f = DriveApp.getFileById(r.id);
+        if (f.isTrashed()) { gone.push(p); return; }
+        var bytes = f.getBlob().getBytes(); total += bytes.length;
+        sent.push({ path: p, sha256: r.sha, data: Utilities.base64Encode(bytes) });
+      } catch (x) { gone.push(p); } // deleted in Drive by hand
+    });
+    if (gone.length) { // forget files removed in Drive, so they are not offered again
+      var l = LockService.getScriptLock(); l.waitLock(30000);
+      try { var fresh = index_(person1); gone.forEach(function (p) { delete fresh.data.files[p]; }); saveIndex_(person1, fresh); } finally { l.releaseLock(); }
+    }
+    return out_({ ok: true, files: sent, gone: gone });
+  }
+  if (req.action === 'getState') {
+    var it = personFolder_(name).getFilesByName('dashboard-state.json');
+    if (!it.hasNext()) return out_({ ok: true, state: null });
+    try { return out_({ ok: true, state: JSON.parse(it.next().getBlob().getDataAsString()) }); } catch (x) { return out_({ ok: true, state: null }); }
+  }
   var lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     var person = personFolder_(name), idx = index_(person);
+    if (req.action === 'putState') {
+      var text = JSON.stringify(req.state || {}), sit = person.getFilesByName('dashboard-state.json');
+      if (sit.hasNext()) sit.next().setContent(text); else person.createFile('dashboard-state.json', text, 'application/json');
+      return out_({ ok: true });
+    }
     // "which of these do you already have?": the site asks first, so unchanged files are never sent
     if (req.action === 'have') {
       var have = {};

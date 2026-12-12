@@ -31,7 +31,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   }
   fs.writeFileSync(path.join(dir, 'junk.png'), 'not a png');
   fs.writeFileSync(path.join(dir, 'diag.json'), JSON.stringify({ kind: 'mocktracker-diagnostic', v: 1, at: '2026-12-10T10:00:00Z', host: 'example-mocks.com', reason: 'half-detected: label=true options=0 tita=false', skeleton: { t: 'body' } }));
-  const srv = http.createServer((req, res) => { const p = path.join(ROOT, new URL(req.url, 'http://x').pathname.replace(/^\/$/, '/index.html')); if (!p.startsWith(ROOT) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'content-type': p.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' }); fs.createReadStream(p).pipe(res); });
+  const srv = http.createServer((req, res) => { if (req.url === '/drive-config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end("export const GOOGLE_CLIENT_ID=''; export const AUTO_SYNC_MINUTES=5; export const UPLOAD_URL='';"); } const p = path.join(ROOT, new URL(req.url, 'http://x').pathname.replace(/^\/$/, '/index.html')); if (!p.startsWith(ROOT) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'content-type': p.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' }); fs.createReadStream(p).pipe(res); });
   await new Promise((r) => srv.listen(8766, '127.0.0.1', r));
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true });
   t.after(() => { browser.close().catch(() => {}); srv.close(); });

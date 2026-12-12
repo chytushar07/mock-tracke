@@ -24,6 +24,7 @@ const pkey = (k) => (PROFILE === LEGACY ? k : `${PROFILE}:${k}`);
 
 let H = new History();
 let db = null, uid = null, sample = null, col = null;
+let store = null, pushTimer = null; // store: Google Drive via the owner's Apps Script (the record on the GitHub copy)
 let selected = null, busy = false, stopLabel = false;
 const labelBuckets = new Map(); // bucket -> {fp: [topic, sub, diff, confidence, source]}
 const verdictBuckets = new Map(); // bucket -> {fp: {verdict, confidence, claudeAnswer, note}}
@@ -56,7 +57,19 @@ async function askClaude(prompt, { json = false, tier = 'default', onText } = {}
 function idb() { return new Promise((res, rej) => { const r = indexedDB.open('mocktracker', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
 async function idbGet(k) { try { const d = await idb(); return await new Promise((res) => { const q = d.transaction('kv').objectStore('kv').get(pkey(k)); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); } catch { return undefined; } }
 async function idbSet(k, v) { try { const d = await idb(); await new Promise((res) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, pkey(k)); t.oncomplete = res; t.onerror = res; }); } catch { /* private mode */ } }
-const saveLocal = () => idbSet('state', clean({ labels: [...H.labels.entries()], reports: H.reports, verdicts: [...H.verdicts.entries()] }));
+const saveLocal = () => {
+  const st = clean({ labels: [...H.labels.entries()], reports: H.reports, verdicts: [...H.verdicts.entries()] });
+  if (store) { clearTimeout(pushTimer); pushTimer = setTimeout(() => store.putState(st).catch(() => {}), 1500); } // Drive keeps it too
+  return idbSet('state', st);
+};
+function applyState(st, onlyMissing = false) { // onlyMissing: this browser's copy only fills gaps in Drive's
+  if (!st) return;
+  H.setLabels((st.labels || []).filter(([fp]) => !onlyMissing || !H.labels.has(fp)).map(([fp, l]) => ({ fp, ...l })));
+  H.setVerdicts((st.verdicts || []).filter(([fp]) => !onlyMissing || !H.verdicts.has(fp)).map(([fp, v]) => ({ fp, ...v })));
+  const seen = new Set(H.reports.map((r) => r.at));
+  for (const r of st.reports || []) if (!seen.has(r.at)) H.reports.push(r);
+  H.reports.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+}
 async function saveVerdicts(list) {
   const touched = new Set();
   for (const v of list) { const b = v.fp.slice(0, 2); const m = verdictBuckets.get(b) || {}; m[v.fp] = H.verdicts.get(v.fp); verdictBuckets.set(b, m); touched.add(b); }
@@ -106,7 +119,8 @@ async function filesFromDrop(dt) {
   return [...dt.files];
 }
 async function ingestFiles(files) {
-  if (busy) return; busy = true;
+  while (busy) await new Promise((r) => setTimeout(r, 200)); // Drive load and folder sync can arrive together: queue, never drop
+  busy = true;
   const pngs = files.filter((f) => /\.png$/i.test(f.name) && !/-answer\.png$/i.test(f.name)); // Qn-answer.png: plain pictures for index.html
   for (const f of files.filter((x) => /\.json$/i.test(x.name))) {
     try { const j = JSON.parse(await f.text()); if (j?.kind === 'mocktracker-diagnostic' && !diagnostics.some((d) => d.at === j.at && d.host === j.host)) diagnostics.push(j); } catch { /* not ours */ }
@@ -523,9 +537,21 @@ function renderReports() {
   (async () => {
     const use = window.claude?.use;
     if (!use) {
-      const st = await idbGet('state');
-      if (st) { H.setLabels((st.labels || []).map(([fp, l]) => ({ fp, ...l }))); H.reports = st.reports || []; }
-      $('#storemsg').textContent = 'Running outside claude.ai: drop your whole MockTracker folder each visit (your images are the record). Topic labels and reports are remembered in this browser.';
+      const local = await idbGet('state');
+      let cfg = {}; try { cfg = await import('./drive-config.js'); } catch { /* no config on this copy */ }
+      if (!cfg.UPLOAD_URL) { applyState(local); $('#storemsg').textContent = 'Drop your whole MockTracker folder each visit (your images are the record). Topic labels and reports are remembered in this browser.'; render(); return; }
+      // Drive is the record: everything comes from there; this browser only keeps a temporary copy
+      const { createDriveStore } = await import('./drivestore.js');
+      store = createDriveStore({ url: cfg.UPLOAD_URL, profile: PROFILE, code: currentCode() });
+      $('#storemsg').textContent = `Loading ${PROFILE}'s history from Google Drive…`;
+      try {
+        const ds = await store.getState();
+        applyState(ds); applyState(local, true);
+        if (local || ds) await saveLocal();
+        const r = await store.loadFiles((d, n) => { $('#storemsg').textContent = `Loading ${PROFILE}'s history from Google Drive… ${d}/${n} new files`; });
+        if (r.files.length) await ingestFiles(r.files);
+        $('#storemsg').textContent = `${PROFILE}'s history comes from Google Drive: ${r.files.length} file(s), ${r.fromDrive} downloaded now${r.fromCache ? `, ${r.fromCache} kept from your last visit` : ''}. New recordings appear after your folder syncs.`;
+      } catch (e) { applyState(local, true); $('#storemsg').textContent = `Google Drive could not be reached (${e.message}). Showing what this browser kept; try reloading.`; }
       render(); return;
     }
     const [d, u, s] = await Promise.all([use('db'), use('user'), use('sample')]);

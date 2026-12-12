@@ -12,11 +12,16 @@ The website sends it files with the person's name and passcode. Nobody has to si
 4. Click **Deploy**, then **Authorize access**, and choose your account. Google warns that the app is unverified, because it's your own script: click **Advanced > Go to project (unsafe) > Allow**.
 5. Copy the **Web app URL** (it ends in `/exec`) and send it to Claude, or put it in `web/drive-config.js` as `UPLOAD_URL`.
 
+## Updating it (when Claude changes Code.gs)
+1. Open the project on https://script.google.com, select everything in `Code.gs`, and paste the new `Code.gs` over it. Click **Save**.
+2. Click **Deploy > Manage deployments**, then the pencil, then **Version: New version > Deploy**. The link stays the same.
+
 ## What it does
 - Files go to `Drive/MockTracker/<Name>/<year>/<month>/…`, with the same layout as the folder on your laptop.
 - It checks content by SHA-256, so the same file is never stored twice.
 - A changed file keeps its old copy in `MockTracker/<Name>/_versions/`.
 - It only accepts file names that Mock Tracker itself creates.
-- It can only **add** files. It can't read, list or delete anything for the website.
+- The website loads each person's history back from Drive (after the right passcode), so the laptop folder is only a drop-off. What the website works out (topics, answer checks, reports) is saved in `dashboard-state.json`.
+- Nothing can be deleted through it. A file you move to Drive's bin disappears from the website.
 
 To change the passcodes, edit `PEOPLE` here and in `web/profiles.js`, then use **Deploy > Manage deployments > Edit > New version**.
