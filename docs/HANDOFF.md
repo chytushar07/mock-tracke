@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-12 (access section added) · Extension **v0.6.2** · Drive script **v2** · Site settings (`adapters.json`) **v7** · 184 module tests + 28 browser tests passing.
 
-This document explains **what the product is, how every piece works, every decision taken and why, where everything lives, how to get access to all of it (§13), and how to operate, change and debug it**. It is the first thing to read. `AGENTS.md` is the dated, per-change log (append to it with every commit). `SPEC.md` is the format contract. This file ties them together.
+This document explains **what the product is, how every piece works, every decision taken and why, where everything lives, how to get access to all of it (§12), and how to operate, change and debug it**. It is the first thing to read. `AGENTS.md` is the dated, per-change log (append to it with every commit). `SPEC.md` is the format contract. This file ties them together.
 
 ---
 
@@ -391,7 +391,7 @@ Claude can also read a person's Drive through the script (`list`/`get` with that
 
 ---
 
-## 13. Access: how a new agent gets everything the previous one had
+## 12. Access: how a new agent gets everything the previous one had
 
 The private details (passcodes, ready-to-run commands, the laptop's device name) are on a **private page in the owner's Claude account**: **"Mock Tracker access (private)"**, https://claude.ai/artifact/X6yKbcZEKpDhSvA8cL6mEg (slug `f3c79664-ac5a-43d4-8706-b00969338e61`). Only the owner's account can open it. A Claude session on that account reads it with the artifacts tool `read_artifact`, or finds it with `list_artifacts` and the query "Mock Tracker access". **Never copy anything from it into this repo**, an issue, a commit message or a public page.
 
@@ -411,7 +411,7 @@ The private details (passcodes, ready-to-run commands, the laptop's device name)
 
 ---
 
-## 14. Glossary
+## 13. Glossary
 - **Section / session:** one practice run, saved as one section image. On GMAT Club, one run of Next-Next-Next.
 - **sid:** unique session id inside the image; `sid8` is its first 8 characters, used in file names.
 - **fp:** fingerprint of a question; the same question across attempts.
