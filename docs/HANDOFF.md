@@ -118,7 +118,7 @@ About 133 KB per question with PNG answer pictures. With JPEG answer pictures it
 
 ## 4. The extension (v0.6.2)
 
-**Install/update:** in `chrome://extensions` (or `edge://extensions`), turn on Developer mode, click Load unpacked, and choose the `extension` folder. To update, replace the folder and click ↻ reload. Claude can write updates straight into Tushar's `Downloads\mock-tracke-main\extension` through the desktop bridge; **he still has to click reload**. Siddhi updates by downloading the GitHub zip.
+**Install/update:** in `chrome://extensions` (or `edge://extensions`), turn on Developer mode, click Load unpacked, and choose the `extension` folder. Then double-click `extension\updater\install.cmd` once: from then on new releases install themselves (SPEC §8.2; log in `%LOCALAPPDATA%\MockTracker\updater.log`). Without it: replace the folder and click ↻ reload.
 
 **Popup:** ▶ Start / ⏸ Pause (a real on/off switch kept in storage), with Alt+Shift+M as a shortcut. The badge shows REC / ✓ / II / OFF / ASK.
 - "Back up to Google Drive": choose the name + passcode, which is checked against the Drive script. The status line says "☁ Backing up to <Name>'s Google Drive · N waiting / all sent".
@@ -368,7 +368,7 @@ Claude can also read a person's Drive through the script (`list`/`get` with that
 - The CAT sites have no adapter yet (they need a page's HTML from a real CAT mock).
 
 **Open items:**
-- **Extension auto-update:** Edge Add-ons store vs a PowerShell script that pulls from GitHub. Undecided; a self-reload attempt was reverted (unverified in real Chrome).
+- **Extension auto-update:** chosen: GitHub Release + PowerShell pull + self-reload (SPEC §8.2), for speed (no store review). Needs a first real-laptop confirmation.
 - Siddhi's laptop needs v0.6.2 and Drive backup switched on in her popup (Siddhi + passcode).
 - Tushar's Drive still holds 5 junk recordings uploaded by mistake on 2026-12-12 (`…013521_OTHER…`, `…013521_GMAT…`, `…013519_GMAT…`, `…012908_GMAT…`, `…021205_REVIEW…`). Move them to the bin in Drive; keep `…021104…` and `…021140…`.
 - Consider: a compact data pack for brand-new devices (worth it after about 6 months of data); a CAT adapter; calculator/scratchpad events.

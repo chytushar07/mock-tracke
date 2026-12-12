@@ -2,6 +2,7 @@
 // finished section into one verified PNG and saves it to Downloads/MockTracker/YYYY/MM/.
 import { encodeSession, encodeReview, encodeQuestion, fileName } from './codec/mtpng.js';
 import { computeMetrics } from './codec/metrics.js';
+import { checkDisk } from './selfupdate.js';
 import './adapters.js'; // sets self.MT_BUNDLED_CONFIG
 import './guard.js';
 
@@ -310,7 +311,15 @@ async function resaveAll() {
 // ---------- updates never interrupt a mock ----------
 let updatePending = false;
 chrome.runtime.onUpdateAvailable.addListener(() => { updatePending = true; log({ kind: 'update', msg: 'Extension update downloaded; it installs once no section is being recorded' }); maybeUpdate(); });
+let diskState = { seen: null };
+async function checkFolderUpdate() {
+  const running = chrome.runtime.getManifest().version;
+  const r = await checkDisk({ running, state: diskState, fetchManifest: () => fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' }).then((x) => x.json()) });
+  diskState = r.state;
+  if (r.ready && !updatePending) { updatePending = true; log({ kind: 'update', msg: `Version ${r.disk} is in the extension folder; it loads once no section is being recorded` }); }
+}
 async function maybeUpdate() {
+  await checkFolderUpdate().catch(() => {});
   if (!updatePending) return;
   const hs = await headers();
   if (hs.some((h) => h.status === 'recording' || h.status === 'saving')) return;

@@ -114,6 +114,11 @@ All functions are ES-module exports; all byte values are `Uint8Array`; all async
 - **Updates** never apply while a section is recording or saving.
 - `meta.diag = {cfg, frame, tickErrors, resumed}` in every image.
 
+### 8.2 Self-update without a store
+- `extension/updater/install.cmd` (double-click once, no admin) creates the per-user scheduled task "MockTracker updater", every 5 min, running `update.ps1` hidden. It reads `releases/latest` of the GitHub repo; if newer than the folder's manifest it downloads `mock-tracker-x.y.z.zip`, checks the zip's version equals the tag, copies every file over the extension folder and `manifest.json` last. Log: `%LOCALAPPDATA%\MockTracker\updater.log`. `uninstall.cmd` removes the task.
+- The background reads its own `manifest.json` from disk every minute (sweep). When the same newer version is seen on two checks in a row it marks an update pending and reloads with `chrome.runtime.reload()` once no section is recording or saving (§8 Updates). Store installs never see a newer disk version, so this is inert there.
+- Shipping = bump `version` in `extension/manifest.json` and push to main; `release.yml` tests and publishes the release. Laptops pick it up in ≤ ~7 min.
+
 ### 8.1 History API additions (v0.2)
 - `.unlabeled(limit)` items also carry `set` (same value for questions sharing an RC passage / DILR set of more than 200 characters, else null), `passage` (≤300 chars), `options` (≤6 × ≤80 chars), `solution` (≤300 chars).
 - `.setLabels([{fp, topic, subtopic, difficulty, confidence (0..1), source}])` — `source` ∈ `claude` (default) | `claude-strong` | `user`. Sources rank `user` > `claude-strong` > `claude`; a label is never replaced by one from a lower-ranked source. A label without `confidence` is never "low".
