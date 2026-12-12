@@ -33,6 +33,7 @@ Website: **https://chytushar07.github.io/mock-tracke/**
 ## Updates
 After step 5 updates install themselves: every 5 minutes a hidden task checks for a new release and copies it into your `extension` folder, and the extension reloads itself, never during a mock. Nothing to click. The popup shows the version.
 - Check it's working: `%LOCALAPPDATA%\MockTracker\updater.log` lists each update.
+- Test release: **0.6.5** (12 Dec) changes nothing except the version number. If the popup says *Version 0.6.5* without you clicking anything, auto-update works.
 - Turn it off: double-click `extension\updater\uninstall.cmd`.
 - Without auto-update: download the new ZIP, replace the `extension` folder, and click ↻ on Mock Tracker in `chrome://extensions`.
 
