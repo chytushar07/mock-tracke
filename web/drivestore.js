@@ -25,13 +25,23 @@ export function createDriveStore({ url, profile, code }) {
   }
   return {
     /** What Drive holds for this person: [{path, sha256, size}] (no file contents). */
-    async list() { const j = await post({ action: 'list' }); return { files: j.files || [], folderUrl: j.folderUrl }; },
+    async list() { // months this browser already has are not sent again
+      const kept = (await cacheGetAll(prefix + '#month:'));
+      const known = {}; for (const [k, v] of kept) known[k] = v.rev;
+      const j = await post({ action: 'list', known });
+      if (!j.revs) return { files: j.files || [], folderUrl: j.folderUrl }; // older script
+      const put = [], drop = [];
+      for (const [k, m] of Object.entries(j.months || {})) { kept.set(k, m); put.push([prefix + '#month:' + k, m]); }
+      for (const k of [...kept.keys()]) if (!(k in j.revs)) { kept.delete(k); drop.push(prefix + '#month:' + k); }
+      if (put.length) await cachePut(put); if (drop.length) await cacheDel(drop);
+      return { files: [...kept.values()].flatMap((m) => m.files), folderUrl: j.folderUrl, monthsSent: Object.keys(j.months || {}).length };
+    },
     /** Files this browser kept from earlier visits (same content as in Drive). */
     async fromCache(entries) {
       const cached = await cacheGetAll(prefix), out = new Map();
       for (const f of entries) { const c = cached.get(f.path); if (c && c.sha256 === f.sha256) out.set(f.path, asFile(f.path, c.bytes)); }
       const keep = new Set(entries.map((f) => f.path));
-      const stale = [...cached.keys()].filter((p) => !keep.has(p)).map((p) => prefix + p);
+      const stale = [...cached.keys()].filter((p) => !p.startsWith('#month:') && !keep.has(p)).map((p) => prefix + p);
       if (stale.length) await cacheDel(stale);
       return out;
     },

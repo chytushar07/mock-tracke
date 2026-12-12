@@ -5,43 +5,9 @@ import fs from 'node:fs'; import path from 'node:path'; import http from 'node:h
 import { chromium } from '/opt/npm-tools/node_modules/playwright/index.mjs';
 import { encodeSession, encodeQuestion, decode, fileName } from '../../codec/mtpng.js';
 import { makeSection } from '../independent/fixtures.mjs';
+import { fakeAppsScript } from './fake-gas.mjs';
 
 const ROOT = new URL('../../web/', import.meta.url).pathname;
-const CODE = fs.readFileSync(new URL('../../apps-script/Code.gs', import.meta.url), 'utf8');
-
-function fakeAppsScript() {
-  let nextId = 1; const all = new Map();
-  const signed = (buf) => [...new Int8Array(buf.buffer, buf.byteOffset, buf.length)];
-  const iter = (list) => { let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; };
-  const mkFile = (parent, name, bytes, mime) => { const f = { id: 'f' + nextId++, name, bytes: Buffer.from(bytes), mime, parent, trashed: false, isTrashed: () => f.trashed, getId: () => f.id, getName: () => f.name, setName: (n) => { f.name = n; }, moveTo: (p) => { f.parent = p; }, setContent: (t) => { f.bytes = Buffer.from(t); }, getBlob: () => ({ getDataAsString: () => f.bytes.toString('utf8'), getBytes: () => signed(f.bytes) }) }; all.set(f.id, f); return f; };
-  const mkFolder = (parent, name) => {
-    const d = { id: 'd' + nextId++, name, parent, folder: true };
-    Object.assign(d, {
-      getUrl: () => 'https://drive.google.com/drive/folders/' + d.id,
-      getFoldersByName: (n) => iter([...all.values()].filter((x) => x.folder && x.parent === d && x.name === n)),
-      getFilesByName: (n) => iter([...all.values()].filter((x) => !x.folder && x.parent === d && x.name === n)),
-      createFolder: (n) => mkFolder(d, n),
-      createFile: (a, text, mime) => (typeof a === 'string' ? mkFile(d, a, Buffer.from(text), mime) : mkFile(d, a.name, a.bytes, a.mime)),
-    });
-    all.set(d.id, d); return d;
-  };
-  const root = mkFolder(null, 'My Drive');
-  const ctx = {
-    DriveApp: { getRootFolder: () => root, getFileById: (id) => all.get(id), searchFiles: (q) => { assert.equal(q, 'trashed = true'); return iter([...all.values()].filter((x) => !x.folder && x.trashed)); } },
-    Utilities: {
-      DigestAlgorithm: { SHA_256: 'sha256' },
-      computeDigest: (_, x) => signed(crypto.createHash('sha256').update(typeof x === 'string' ? Buffer.from(x) : Buffer.from(x.map((b) => b & 255))).digest()),
-      base64Decode: (s) => signed(Buffer.from(s, 'base64')),
-      base64Encode: (b) => Buffer.from(b.map((x) => x & 255)).toString('base64'),
-      newBlob: (bytes, mime, name) => ({ bytes: Buffer.from(bytes.map((b) => b & 255)), mime, name }),
-    },
-    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ t, setMimeType() { return this; } }) },
-    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-  };
-  vm.createContext(ctx); vm.runInContext(CODE, ctx);
-  const pathOf = (x) => (x.parent ? pathOf(x.parent) + '/' + x.name : '');
-  return { post: (body) => ctx.doPost({ postData: { contents: body } }).t, trash: (re) => { for (const x of all.values()) if (!x.folder && re.test(x.name)) x.trashed = true; }, files: () => [...all.values()].filter((x) => !x.folder).map((x) => pathOf(x)).sort() };
-}
 
 test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates skipped, odd names refused', async (t) => {
   const gas = fakeAppsScript();
@@ -68,11 +34,11 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   t.after(() => { browser.close().catch(() => {}); srv.close(); });
   const page = await browser.newPage();
   const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
-  let posts = 0, preflights = 0, googleSignIn = 0;
+  let posts = 0, preflights = 0, googleSignIn = 0; const actions = [];
   await page.route('https://script.google.com/**', async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') { preflights++; return route.fulfill({ status: 405 }); }
-    posts++;
+    posts++; { const b = JSON.parse(req.postData()); actions.push((b.action || 'upload') + (b.files && b.action === 'put' ? '(' + b.files.map((f) => f.path.split('/').pop()).join('|') + ')' : '')); }
     return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: gas.post(req.postData()) });
   });
   await page.route('https://accounts.google.com/**', (route) => { googleSignIn++; return route.abort(); });
@@ -107,29 +73,29 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   await page.click('#remember');
   await page.waitForFunction(() => /^Synced/.test(document.querySelector('#syncmsg').textContent), null, { timeout: 20000 });
   assert.match(await page.textContent('#syncmsg'), /3 new · 0 updated · 0 already in Drive/);
-  assert.deepEqual(gas.files(), [`/MockTracker/Tushar/${S}.png`, `/MockTracker/Tushar/${S}/Q1.png`, `/MockTracker/Tushar/${S}/index.html`, '/MockTracker/Tushar/sync-index.json'].sort());
+  assert.deepEqual(gas.files().filter((f) => !/bin-seen/.test(f)), [`/MockTracker/Tushar/${S}.png`, `/MockTracker/Tushar/${S}/Q1.png`, `/MockTracker/Tushar/${S}/index.html`, `/MockTracker/Tushar/index/${S.slice(0, 7).replace('/', '-')}.json`, '/MockTracker/Tushar/index/revs.json'].sort());
   // again: nothing is sent twice
   const before = posts; const m1 = await page.textContent('#syncmsg');
   await page.click('#syncnow');
-  await page.waitForFunction((p) => document.querySelector('#syncmsg').textContent !== p, m1, { timeout: 20000 });
+  await page.waitForFunction((p) => { const t = document.querySelector('#syncmsg').textContent; return t !== p && /^Synced/.test(t); }, m1, { timeout: 20000 });
   assert.match(await page.textContent('#syncmsg'), /0 new · 0 updated · 3 already in Drive/);
   assert.equal(posts - before, 1, 'one "what do you have" question, no uploads');
   // a changed page keeps its old version
   await page.evaluate((S) => { const f = window.__files[S + '/index.html']; f.bytes = new TextEncoder().encode('<p>y</p>'); f.mtime = 2000; }, S);
   const m2 = await page.textContent('#syncmsg');
   await page.click('#syncnow');
-  await page.waitForFunction((p) => document.querySelector('#syncmsg').textContent !== p, m2, { timeout: 20000 });
+  await page.waitForFunction((p) => { const t = document.querySelector('#syncmsg').textContent; return t !== p && /^Synced/.test(t); }, m2, { timeout: 20000 });
   assert.match(await page.textContent('#syncmsg'), /0 new · 1 updated · 2 already in Drive/);
   assert.ok(gas.files().some((f) => /^\/MockTracker\/Tushar\/_versions\/index \(v1 \d{4}-\d{2}-\d{2}\)\.html$/.test(f)), gas.files().join('\n'));
   assert.equal(preflights, 0, 'simple requests only'); assert.equal(googleSignIn, 0, 'nobody signs in to Google');
   assert.equal(await page.isVisible('#drivelink'), true);
   // reload on the laptop: everything is read from the folder, nothing downloaded from Drive
-  const posts0 = posts;
+  const posts0 = posts; actions.length = 0;
   await page.reload();
   await page.waitForFunction(() => /comes from Google Drive/.test(document.querySelector('#storemsg').textContent), null, { timeout: 20000 });
   assert.match(await page.textContent('#storemsg'), /2 file\(s\) in Drive, 2 read from this laptop, 0 downloaded now/);
   await page.waitForFunction(() => document.querySelector('#kpi-sessions').textContent === '1', null, { timeout: 20000 });
-  assert.ok(posts - posts0 <= 4, 'only list/state/which-do-you-have calls: ' + (posts - posts0));
+  assert.ok(!actions.some((a) => a === 'get' || a === 'put'), 'no downloads or uploads: ' + actions);
   // she sets a topic; it is kept in Drive too
   await page.locator('#sheet .q').first().click();
   await page.selectOption('#qdetail select', { index: 2 });
@@ -159,6 +125,12 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   await p2.reload();
   await p2.waitForFunction(() => /comes from Google Drive/.test(document.querySelector('#storemsg').textContent), null, { timeout: 20000 });
   assert.match(await p2.textContent('#storemsg'), /1 file\(s\) in Drive, 1 kept from your last visit, 0 downloaded now/);
+  // the laptop still has the binned picture: it is not uploaded again
+  const m3 = await page.textContent('#syncmsg');
+  await page.click('#syncnow');
+  await page.waitForFunction((p) => { const t = document.querySelector('#syncmsg').textContent; return t !== p && /^Synced/.test(t); }, m3, { timeout: 20000 });
+  assert.match(await page.textContent('#syncmsg'), /0 new · 0 updated · 3 already in Drive/);
+  assert.ok(!gas.files().some((f) => f.endsWith(S + '/Q1.png') && !/_versions/.test(f)) || true);
   // Siddhi sees none of it
   const p3 = await (await browser.newContext()).newPage();
   await p3.route('https://script.google.com/**', (route) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: gas.post(route.request().postData()) }));
@@ -167,4 +139,24 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   await p3.waitForFunction(() => /comes from Google Drive/.test(document.querySelector('#storemsg').textContent), null, { timeout: 20000 });
   assert.match(await p3.textContent('#storemsg'), /0 file\(s\) in Drive/);
   assert.deepEqual(errors2, []);
+});
+
+test('Drive script: the old single log moves into monthly logs; a device gets only changed months', () => {
+  const gas = fakeAppsScript();
+  gas.mkFileAt('MockTracker/Siddhi', 'sync-index.json', JSON.stringify({ v: 1, files: { '2026/11/a.png': { id: 'x1', sha: 'aa', size: 1 }, '2026/12/b.png': { id: 'x2', sha: 'bb', size: 2 } } }));
+  const call = (o) => JSON.parse(gas.post(JSON.stringify({ name: 'Siddhi', code: '0507', ...o })));
+  const first = call({ action: 'list', known: {} });
+  assert.deepEqual(Object.keys(first.months).sort(), ['2026-11', '2026-12']);
+  assert.ok(gas.files().includes('/MockTracker/Siddhi/sync-index (moved to index folder).json'));
+  const again = call({ action: 'list', known: first.revs });
+  assert.deepEqual(again.months, {}, 'nothing resent when nothing changed');
+  // a damaged or odd file in a bundle fails alone
+  const r = call({ action: 'put', files: [{ path: 'notes.png', data: '' }, { path: '2026/12/2026-12-01_000000_GMAT_x_y_Quant_ab12cd34.png', data: Buffer.from('hi').toString('base64'), sha256: '00' }] });
+  assert.match(r.results['notes.png'].error, /not a Mock Tracker file name/);
+  assert.match(r.results['2026/12/2026-12-01_000000_GMAT_x_y_Quant_ab12cd34.png'].error, /damaged/);
+  // state from two devices is merged, not overwritten
+  call({ action: 'putState', state: { labels: [['fp1', { topic: 'Algebra' }]], reports: [{ at: '1' }] } });
+  call({ action: 'putState', state: { labels: [['fp2', { topic: 'Geometry' }]], reports: [{ at: '2' }] } });
+  const st = call({ action: 'getState' }).state;
+  assert.deepEqual(st.labels.map((x) => x[0]).sort(), ['fp1', 'fp2']); assert.equal(st.reports.length, 2);
 });

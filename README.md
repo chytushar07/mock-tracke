@@ -59,3 +59,10 @@ Want something changed? Use **Ask for a change** at the bottom of the website. W
 
 ## For developers
 Start with [`AGENTS.md`](AGENTS.md) (project context and hand-over log) and [`SPEC.md`](SPEC.md) (format and behaviour). Site support is plain data in [`extension/adapters.json`](extension/adapters.json). Tests: `node --test 'test/unit/*.test.mjs' 'test/independent/*.test.mjs'`, plus browser tests in `test/e2e/`.
+
+## Reading the data yourself (developer)
+Download `MockTracker/<Name>` from Google Drive as a zip and unzip it. Then run:
+
+    node scripts/export.mjs <unzipped folder>
+
+`_export/` gets `attempts.csv` (one row per question attempt with every metric), `events.csv` (every click, answer change, visit, focus and idle event with its time), `sessions.csv`, `questions.jsonl` (question text, options, answer key, solution, link, and the question's saved HTML before and after the answer was shown) and `skipped.txt`.

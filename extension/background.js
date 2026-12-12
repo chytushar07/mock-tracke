@@ -39,16 +39,87 @@ function toDataUrl(bytes) {
 // so the person's own downloads still show normally.
 const ourDownloads = new Set(); let uiTimer = null;
 async function setDownloadUi(enabled) { try { await chrome.downloads.setUiOptions({ enabled }); } catch { /* older Chrome: ignore */ } }
-async function quietDownload(opts) {
+const downloadOpts = new Map(); // id -> what was asked, so a failed save can be tried again
+async function quietDownload(opts, tries = 0) {
+  const person = await drivePerson();
+  // two people on one laptop: each person's files go in their own folder (MockTracker/<Name>/...)
+  if (person && /^MockTracker\//.test(opts.filename) && tries === 0) opts = { ...opts, filename: opts.filename.replace(/^MockTracker\//, `MockTracker/${person}/`) };
+  if (tries === 0) await toOutbox(opts).catch((e) => log({ level: 'warn', kind: 'drive', msg: 'Could not queue for Drive: ' + e.message }));
   clearTimeout(uiTimer); await setDownloadUi(false);
-  try { const id = await chrome.downloads.download(opts); ourDownloads.add(id); return id; }
+  try { const id = await chrome.downloads.download(opts); ourDownloads.add(id); downloadOpts.set(id, { opts, tries }); return id; }
   finally { uiTimer = setTimeout(() => { if (!ourDownloads.size) setDownloadUi(true); }, 1500); }
 }
 chrome.downloads.onChanged.addListener((d) => {
   if (!d.state || d.state.current === 'in_progress' || !ourDownloads.has(d.id)) return;
   ourDownloads.delete(d.id);
+  const asked = downloadOpts.get(d.id); downloadOpts.delete(d.id);
+  if (d.state.current === 'interrupted' && asked) { // disk full, folder missing, antivirus...: try twice more, then say so
+    if (asked.tries < 2) setTimeout(() => quietDownload({ ...asked.opts, conflictAction: 'uniquify' }, asked.tries + 1).catch(() => {}), 3000 * (asked.tries + 1));
+    else log({ level: 'error', kind: 'save', msg: `Could not save ${asked.opts.filename.split('/').pop()} (${d.error?.current || 'interrupted'}). It is still kept for Google Drive and in "Save my last 30 days again".` });
+  }
   if (!ourDownloads.size) { clearTimeout(uiTimer); uiTimer = setTimeout(() => setDownloadUi(true), 1500); }
 });
+
+// ---------- Google Drive backup straight from the extension (no website needed) ----------
+// Every file Mock Tracker saves also goes into an outbox; the outbox is sent to the owner's Drive script in
+// bundles, right after each section and every 5 minutes, and a file leaves the outbox only once Drive has it.
+const UPLOAD_URL = 'https://script.google.com/macros/s/AKfycbw1OXOoM5x3dkpJZS2DHXxbrklM1y8PQuCyMx1PgDsaSuGbSa3wjBDN5koAKL0V5mQ7Vw/exec';
+async function driveSettings() { return (await store.get('drive')).drive || null; }
+async function drivePerson() { return (await driveSettings())?.person || null; }
+const b64ToBytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+async function toOutbox(opts) {
+  const dv = await driveSettings(); if (!dv?.person || !/^data:/.test(opts.url || '')) return;
+  const rel = opts.filename.replace(/^MockTracker\/(?:[^/]+\/(?=\d{4}\/|diagnostics\/))?/, '');
+  if (!/^(\d{4}\/|diagnostics\/)/.test(rel)) return;
+  const data = opts.url.slice(opts.url.indexOf(',') + 1);
+  const sha256 = hex(await crypto.subtle.digest('SHA-256', b64ToBytes(data)));
+  const d = await idb();
+  await new Promise((res, rej) => { const t = d.transaction('outbox', 'readwrite'); t.objectStore('outbox').put({ path: rel, person: dv.person, data, sha256, size: Math.round(data.length * 0.75), at: Date.now(), tries: 0 }); t.oncomplete = res; t.onerror = () => rej(t.error); });
+}
+async function outboxAll() { const d = await idb(); return new Promise((res) => { const q = d.transaction('outbox').objectStore('outbox').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); }); }
+async function outboxDel(paths) { const d = await idb(); await new Promise((res) => { const t = d.transaction('outbox', 'readwrite'); for (const p of paths) t.objectStore('outbox').delete(p); t.oncomplete = res; t.onerror = res; }); }
+async function drivePost(body) {
+  const dv = await driveSettings(); const cfg = await getConfig().catch(() => null);
+  const r = await fetch(cfg?.uploadUrl || UPLOAD_URL, { method: 'POST', headers: { 'content-type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ name: dv?.person, code: dv?.code, ...body }) });
+  if (!r.ok) throw new Error('Drive answered ' + r.status);
+  const j = await r.json(); if (!j.ok) throw new Error(j.error || 'Drive refused'); return j;
+}
+let flushing = null;
+function flushOutbox() { if (!flushing) flushing = doFlush().finally(() => { flushing = null; }); return flushing; }
+async function doFlush() {
+  const dv = await driveSettings(); if (!dv?.person) return { sent: 0 };
+  const all = (await outboxAll()).filter((x) => x.person === dv.person).sort((a, b) => a.at - b.at);
+  let sent = 0;
+  for (let i = 0; i < all.length;) {
+    const batch = []; let size = 0;
+    while (i < all.length && batch.length < 10 && (batch.length === 0 || size + all[i].size < 6e6)) { size += all[i].size; batch.push(all[i++]); }
+    let j; try { j = await drivePost({ action: 'put', files: batch.map((x) => ({ path: x.path, sha256: x.sha256, data: x.data })) }); }
+    catch (e) { await store.set({ driveLast: { at: Date.now(), error: e.message } }); return { sent, error: e.message }; } // offline: try again later
+    const done = [];
+    for (const x of batch) {
+      const r = j.results?.[x.path] || {};
+      if (!r.error) done.push(x.path);
+      else if (/not a Mock Tracker file name/.test(r.error)) { done.push(x.path); log({ level: 'error', kind: 'drive', msg: `Drive refused ${x.path}: ${r.error}` }); }
+    }
+    await outboxDel(done); sent += done.length;
+  }
+  await store.set({ driveLast: { at: Date.now(), error: null } });
+  return { sent };
+}
+chrome.alarms.create('outbox', { periodInMinutes: 5 });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'outbox') flushOutbox().catch(() => {}); });
+async function driveSetup({ person, code }) {
+  if (!person) { await store.set({ drive: null }); return { ok: true }; }
+  const before = await driveSettings();
+  await store.set({ drive: { person, code: String(code || '').trim() } });
+  try { const j = await drivePost({ action: 'have', files: [] }); log({ kind: 'drive', msg: `Backing up to ${person}'s Google Drive folder` }); flushOutbox().catch(() => {}); return { ok: true, folderUrl: j.folderUrl }; }
+  catch (e) { await store.set({ drive: before }); return { ok: false, error: /passcode/.test(e.message) ? 'That passcode is not right for ' + person : e.message }; }
+}
+async function driveStatus() {
+  const dv = await driveSettings(); const { driveLast } = await store.get('driveLast');
+  const waiting = dv ? (await outboxAll()).filter((x) => x.person === dv.person).length : 0;
+  return { person: dv?.person || null, waiting, last: driveLast || null };
+}
 
 // ---------- log: every stop, skip, error and fix is recorded (popup shows the latest) ----------
 let logQ = Promise.resolve();
@@ -85,8 +156,8 @@ async function fetchConfig() {
 // ---------- safety copy: every saved image is also kept here for 30 days ----------
 function idb() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('mt', 2);
-    r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('images')) d.createObjectStore('images', { keyPath: 'sid' }); if (!d.objectStoreNames.contains('shots')) d.createObjectStore('shots', { keyPath: 'key' }); };
+    const r = indexedDB.open('mt', 3);
+    r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('images')) d.createObjectStore('images', { keyPath: 'sid' }); if (!d.objectStoreNames.contains('shots')) d.createObjectStore('shots', { keyPath: 'key' }); if (!d.objectStoreNames.contains('outbox')) d.createObjectStore('outbox', { keyPath: 'path' }); };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
 }
@@ -97,8 +168,9 @@ const SHOT_W = 1000, MAX_SHOTS = 3;
 function onShot(msg, sender) {
   const done = shotQ = shotQ.then(async () => {
     const tab = sender.tab; if (!tab) return;
-    let blob;
-    if (msg.dataUrl) blob = await (await fetch(msg.dataUrl)).blob(); // picture of the question element made by the page
+    let blob = null;
+    if (msg.htmlOnly) { /* no picture, only the question's HTML */ }
+    else if (msg.dataUrl) blob = await (await fetch(msg.dataUrl)).blob(); // picture of the question element made by the page
     else {
       const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
       if (active?.id !== tab.id) return; // never capture a different tab
@@ -108,7 +180,7 @@ function onShot(msg, sender) {
       blob = await (await fetch(url)).blob();
     }
     const d = await idb();
-    await new Promise((res) => { const t = d.transaction('shots', 'readwrite'); t.objectStore('shots').put({ key: `${msg.sid}|${msg.i}|${msg.k}`, sid: msg.sid, i: msg.i, k: msg.k, blob, rect: msg.rect || null, at: Date.now() }); t.oncomplete = res; t.onerror = res; });
+    await new Promise((res) => { const t = d.transaction('shots', 'readwrite'); t.objectStore('shots').put({ key: `${msg.sid}|${msg.i}|${msg.k}`, sid: msg.sid, i: msg.i, k: msg.k, blob, html: typeof msg.html === 'string' ? msg.html : null, rect: msg.rect || null, at: Date.now() }); t.oncomplete = res; t.onerror = res; });
   }).catch((e) => log({ level: 'warn', kind: 'shot', msg: 'Screenshot failed: ' + e.message }, 'shotfail', 600e3));
   return done.then(() => ({ ok: true }));
 }
@@ -190,11 +262,11 @@ async function saveQuestionImages(meta, questions, events) {
     const m = rows.find((r) => r.i === q.i) || {};
     const evs = events.filter((e) => e.q === q.i);
     try {
-      const bytes = await encodeQuestion({ meta: { sid: meta.sid, exam: meta.exam, platform: meta.platform, mock: meta.mock, section: meta.section, startUtc: meta.startUtc, tzOffsetMin: meta.tzOffsetMin, url: meta.url }, i: q.i, question: q, metrics: m, events: evs }, await composeShots(mine));
+      const bytes = await encodeQuestion({ meta: { sid: meta.sid, exam: meta.exam, platform: meta.platform, mock: meta.mock, section: meta.section, startUtc: meta.startUtc, tzOffsetMin: meta.tzOffsetMin, url: meta.url }, i: q.i, question: q, metrics: m, events: evs, html: { question: mine.find((x) => x.html)?.html || null, answer: ans?.html || null } }, await composeShots(mine.filter((x) => x.blob)));
       const filename = fileName({ ...meta, kind: 'question', label: q.label, i: q.i });
       await quietDownload({ url: toDataUrl(bytes), filename, conflictAction: 'uniquify', saveAs: false });
       imgNames.set(q.i, filename.split('/').pop()); n++;
-      if (ans) { // the same box after the answer was revealed: a plain picture, shown only behind "Show answer"
+      if (ans?.blob) { // the same box after the answer was revealed: a plain picture, shown only behind "Show answer"
         // a plain picture, no data inside: JPEG is ~5x smaller than PNG (about half of a year's Drive space)
         const jpg = await asJpeg(ans.blob);
         const aName = filename.replace(/\.png$/, jpg ? '-answer.jpg' : '-answer.png');
@@ -283,7 +355,7 @@ async function finalize(sid, reason, recovered = false) {
       const shots = await shotsFor(sid); await dropShots(shots); await cleanup(sid, seqs); return;
     }
     for (const q of questions) { q.fp ??= await fingerprint(q); if (!('final' in q)) q.final = null; }
-    const meta = { ...h.meta, strings, recovered: recovered || !!h.meta?.recovered, endReason: reason, deviceId: await deviceId(), ext: chrome.runtime.getManifest().version };
+    const meta = { ...h.meta, strings, recovered: recovered || !!h.meta?.recovered, endReason: reason, deviceId: await deviceId(), ext: chrome.runtime.getManifest().version, person: await drivePerson() };
     meta.durationMs = Math.max(0, ...events.map((e) => e.t || 0), ...cursor.map((c) => c.t || 0));
     let bytes;
     try { bytes = await encodeSession({ meta, questions, events, cursor }); }
@@ -298,6 +370,7 @@ async function finalize(sid, reason, recovered = false) {
     await remember(meta, questions, filename);
     badge(h.tabId, '✓', '#2e7d32'); setTimeout(() => badge(h.tabId, ''), 8000);
     saveQuestionImages(meta, questions, events)
+      .finally(() => flushOutbox().catch(() => {})) // straight to Google Drive, no website needed
       .then((n) => tell(h.tabId, `Saved to Downloads › MockTracker · ${meta.section || 'section'} · ${questions.length} question${questions.length === 1 ? '' : 's'}${n ? ` + ${n} question image${n === 1 ? '' : 's'}` : ''}`))
       .catch((e) => { log({ level: 'warn', kind: 'question', msg: 'Question images failed: ' + e.message }); tell(h.tabId, 'Section saved, but question images failed (see the log)', false); });
   });
@@ -481,6 +554,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     : msg?.type === 'resave' ? resaveAll()
     : msg?.type === 'clearWarnings' ? store.set({ warnings: [] }).then(() => ({ ok: true }))
     : msg?.type === 'popupStatus' ? popupStatus(msg.tabId)
+    : msg?.type === 'driveSetup' ? driveSetup(msg)
+    : msg?.type === 'driveFlush' ? flushOutbox()
     : null;
   if (!p) return false;
   p.then(reply, (e) => reply({ ok: false, error: String(e) }));
@@ -491,7 +566,7 @@ async function popupStatus(tabId) {
   const hs = await headers();
   const { log: L = [], warnings = [] } = await store.get(['log', 'warnings']);
   const cfg = await getConfig();
-  return { ok: true, paused: await isPaused(), guard: guardedTabs.get(tabId) || null, cfgVersion: cfg?.version, updatePending, safetyCopies: (await allCopies()).length, warnings,
+  return { ok: true, drive: await driveStatus(), paused: await isPaused(), guard: guardedTabs.get(tabId) || null, cfgVersion: cfg?.version, updatePending, safetyCopies: (await allCopies()).length, warnings,
     log: L.filter((e) => e.level !== 'info' || ['guard', 'review', 'update', 'recover', 'resume', 'safety'].includes(e.kind)).slice(-8).reverse(),
     recording: hs.filter((h) => h.status === 'recording' && h.tabId === tabId).map((h) => ({ section: h.meta?.section, since: h.created })), pending: hs.filter((h) => h.status !== 'recording').length, recent: idx.slice(-5).reverse().map((s) => ({ file: s.file, at: s.startUtc })) };
 }
@@ -507,4 +582,4 @@ async function setPaused(v) {
 chrome.commands.onCommand.addListener(async (cmd) => { if (cmd === 'toggle-recording') setPaused(!(await isPaused())); });
 isPaused().then((p) => p && chrome.action.setBadgeText({ text: 'II' }).catch(() => {}));
 // test hook (used by the automated end-to-end tests only)
-self.__mt = { sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies, setPaused, isPaused };
+self.__mt = { sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies, setPaused, isPaused, driveSetup, flushOutbox, outboxAll, driveStatus };

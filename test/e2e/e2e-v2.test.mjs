@@ -196,6 +196,9 @@ test('GMAT Club style: question per page, facts from text, one session, question
   assert.equal(q1img.qdata.metrics.correct, false); assert.deepEqual(q1img.qdata.metrics.trail, [1]);
   const qimg = qs.find((q) => q.qdata.i === q1.i);
   assert.ok(qimg, 'question image exists');
+  // the question's own HTML is kept with its picture (before and after the answer was shown)
+  assert.match(qimg.qdata.html?.question || '', /gc-q-stimulus/, 'question HTML saved');
+  assert.doesNotMatch(qimg.qdata.html.question, /<script(?! type="math)/i, 'no scripts in the saved HTML');
   const idx = await sw.evaluate(async () => (await chrome.storage.local.get('idx')).idx);
   assert.match(idx.at(-1).file, /^MockTracker\/\d{4}\/\d{2}\/[^/]+_GMAT-Club-practice_Verbal_[0-9a-f]{8}\.png$/);
   const html = fs.readdirSync(downloads).map((f) => path.join(downloads, f)).map((f) => fs.readFileSync(f, 'utf8')).find((t) => t.startsWith('<!DOCTYPE html'));

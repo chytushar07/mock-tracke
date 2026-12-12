@@ -341,6 +341,23 @@
     if (sel && sel !== AD.learnedQuestion && document.querySelectorAll(sel).length === 1) { AD.learnedQuestion = sel; send({ type: 'learn', host, selector: sel }); }
     if (!pictured.has(i) && !revealed.has(i)) takePicture(i);
   }
+  // The question's own HTML ("stencil"), kept with its picture: text, options, math (MathJax source), tables and image
+  // links can be read again later even if something was missed. Scripts, frames and event handlers are dropped.
+  function pageHtml(el) {
+    try {
+      const c = el.cloneNode(true);
+      c.querySelectorAll('script:not([type^="math"]), noscript, iframe, object, embed, link, meta, [data-mock-tracker]').forEach((x) => x.remove());
+      for (const x of [c, ...c.querySelectorAll('*')]) {
+        for (const a of [...x.attributes]) if (/^on/i.test(a.name)) x.removeAttribute(a.name);
+        if (x.tagName === 'IMG' && x.getAttribute('src')) try { x.setAttribute('src', new URL(x.getAttribute('src'), location.href).href); } catch { /* keep */ }
+        if (x.tagName === 'A' && x.getAttribute('href')) try { x.setAttribute('href', new URL(x.getAttribute('href'), location.href).href); } catch { /* keep */ }
+      }
+      // what the page showed as chosen/checked at this moment
+      const src = [el, ...el.querySelectorAll('*')], dst = [c, ...c.querySelectorAll('*')];
+      if (src.length === dst.length) src.forEach((x, k) => { if (x.checked) dst[k].setAttribute('checked', ''); if ((x.tagName === 'INPUT' || x.tagName === 'TEXTAREA') && x.value && x.type !== 'password' && x.type !== 'hidden') dst[k].setAttribute('value', x.value.slice(0, 200)); });
+      const h = c.outerHTML; return h.length > 300000 ? h.slice(0, 300000) + '<!-- cut at 300 KB -->' : h;
+    } catch { return null; }
+  }
   // after the answer is revealed (Submit / Show answer): one more picture of the same box, kept behind "Show answer"
   const answerPictured = new Set();
   function takeAnswerPicture(i) {
@@ -349,7 +366,9 @@
       if (!S || S.sid !== sid) return;
       const el = (S.qEl && S.qEl.isConnected && S.qEl) || (AD.question && q1(AD.question)) || (AD.learnedQuestion && q1(AD.learnedQuestion));
       if (!el || !IS_TOP) return;
-      try { const dataUrl = await elementPicture(el); send({ type: 'shot', sid, i, k: 100, dataUrl, element: true, answer: true }); } catch { /* the text explanation is still saved */ }
+      const html = pageHtml(el);
+      try { const dataUrl = await elementPicture(el); send({ type: 'shot', sid, i, k: 100, dataUrl, element: true, answer: true, html }); }
+      catch { if (html) send({ type: 'shot', sid, i, k: 100, html, htmlOnly: true }); } // picture failed: the HTML still keeps the revealed answer
     }, 1500);
   }
   const pictured = new Set(); // questions that already have their element picture
@@ -359,10 +378,11 @@
     if (!el || el === document.body || !IS_TOP) return false;
     const sid = S.sid;
     try {
+      const html = pageHtml(el);
       const dataUrl = await elementPicture(el);
       if (!S || S.sid !== sid || revealed.has(i)) return false;
       pictured.add(i); shotCount.set(i, 3); // no screen shots needed for this question any more
-      await send({ type: 'shot', sid, i, k: 0, dataUrl, element: true });
+      await send({ type: 'shot', sid, i, k: 0, dataUrl, element: true, html });
       return true;
     } catch (e) { send({ type: 'log', level: 'warn', kind: 'shot', host, msg: 'Element picture failed, using a screenshot instead: ' + (e?.message || e) }); return false; }
   }

@@ -15,6 +15,15 @@ ul{padding-left:16px;margin:4px 0;font-size:12px;color:#555;word-break:break-wor
 <button id="allow" class="go" hidden>Record on this site anyway (it's practice)</button>
 <div id="warn" class="s warn" hidden></div>
 <button id="folder">Open my saved questions folder</button>
+<div id="drive" class="s" style="font-weight:400;margin-top:10px">
+  <div id="drivestate">Google Drive backup: off</div>
+  <div id="driveform" hidden style="margin-top:6px">
+    <div class="row"><select id="dperson" style="flex:1;padding:8px;border-radius:8px"><option>Tushar</option><option>Siddhi</option></select>
+    <input id="dcode" type="password" inputmode="numeric" maxlength="8" placeholder="Passcode" style="flex:1;padding:8px;border-radius:8px;border:1px solid #cfd3dc;width:90px"></div>
+    <button id="dsave" class="go" style="margin-top:6px">Back up my recordings</button>
+  </div>
+  <button id="dchange" style="margin-top:6px">Change who is recording</button>
+</div>
 <details><summary>More (rarely needed)</summary>
   <button id="review">Save the answers from this page</button><p>Use on a solutions/results page if the correct answers weren't picked up by themselves.</p>
   <button id="diag">This page isn't recorded properly</button><p>Saves the page's layout (no question text) so it can be fixed for this site.</p>

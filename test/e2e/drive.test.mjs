@@ -13,7 +13,7 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   const sec = await encodeSession(session); const d = await decode(sec);
   const q1 = await encodeQuestion({ meta: d.meta, i: 0, question: d.questions[0], metrics: {} }, { w: 50, h: 20, rgb: new Uint8Array(3000).fill(200) });
   const S = '2026/12/2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34';
-  const files = { [S + '.png']: sec, [S + '/Q1.png']: q1, [S + '/links.txt']: Buffer.from('Q1\thttps://x\n'), [S + '/Q1 (1).png']: q1, 'my notes.png': q1, 'desktop.ini': Buffer.from('[x]') };
+  const files = { ['Siddhi/' + S + '.png']: sec, ['Siddhi/' + S + '/Q1.png']: q1, ['Siddhi/' + S + '/links.txt']: Buffer.from('Q1\thttps://x\n'), ['Siddhi/' + S + '/Q1 (1).png']: q1, 'my notes.png': q1, 'desktop.ini': Buffer.from('[x]'), ['Tushar/' + S + '-other.png']: q1, '2026/12/2026-12-01_000000_GMAT_x_y_Quant_aaaa0000.png': q1 }; // Siddhi's folder, plus Tushar's and old-layout files that are not hers
   const b64 = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, Buffer.from(v).toString('base64')]));
 
   const srv = http.createServer((req, res) => {
@@ -96,7 +96,7 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   await page.waitForFunction((prev) => document.querySelector('#syncmsg').textContent !== prev && /^Synced/.test(document.querySelector('#syncmsg').textContent), m1, { timeout: 20000 });
   assert.match(await page.textContent('#syncmsg'), /0 new · 0 updated · 4 already in Drive/);
 
-  await page.evaluate(() => { const f = window.__files['2026/12/2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34/links.txt']; f.bytes = new TextEncoder().encode('Q1\thttps://y\n'); f.mtime = 2000; });
+  await page.evaluate(() => { const f = window.__files['Siddhi/2026/12/2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34/links.txt']; f.bytes = new TextEncoder().encode('Q1\thttps://y\n'); f.mtime = 2000; });
   const m2 = await page.textContent('#syncmsg');
   await page.click('#syncnow');
   await page.waitForFunction((prev) => { const t = document.querySelector('#syncmsg').textContent; return t !== prev && /^Synced/.test(t); }, m2, { timeout: 20000 });

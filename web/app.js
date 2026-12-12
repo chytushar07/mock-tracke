@@ -11,7 +11,7 @@ const ansText = (v) => (v == null || v === '' ? '—' : typeof v === 'number' ? 
 const PATTERN = { second_guess: 'Changed away from the right answer', rush: 'Rushed and wrong', sink: 'Time sink (>2.5× median)', lucky: 'Fast lucky guess', unattempted: 'Skipped' };
 
 // ---------- who is using the dashboard: friends share one Google + one Claude account, so each name keeps its own space ----------
-import { currentProfile, currentCode, askProfile, logout } from './profiles.js';
+import { currentProfile, currentCode, askProfile, logout, PROFILES } from './profiles.js';
 import { checkNames } from './names.js';
 const PROFILE = currentProfile() || await askProfile();
 {
@@ -118,12 +118,21 @@ async function filesFromDrop(dt) {
   if (entries.length) { for (const e of entries) await walk(e); return out; }
   return [...dt.files];
 }
+// ---------- whose file is it? MockTracker/<Name>/... is that person's; files straight in MockTracker/ are from before
+// people had folders and belong to Tushar. Returns the path inside the person's space, or null for someone else's file.
+function ownPath(path, dirName) {
+  if (PROFILES.some((p) => p.name === dirName)) return dirName === PROFILE ? path : null; // the chosen folder is a person's own
+  const top = path.split('/')[0];
+  if (PROFILES.some((p) => p.name === top)) return top === PROFILE ? path.slice(top.length + 1) : null;
+  if (/^(\d{4}|diagnostics)$/.test(top)) return PROFILE === LEGACY ? path : null;
+  return path; // something else: shown in the red box
+}
 // ---------- files on this laptop / pictures fetched only when seen ----------
 async function localPaths() { // names only (fast), and only if the folder may be read without asking
   const out = new Set();
   try {
     const dir = await idbGet('dir'); if (!dir || (await dir.queryPermission({ mode: 'read' })) !== 'granted') return out;
-    const walk = async (d, pre) => { for await (const [n, h] of d.entries()) { if (n.startsWith('_to_delete')) continue; if (h.kind === 'directory') await walk(h, pre + n + '/'); else out.add(pre + n); } };
+    const walk = async (d, pre) => { for await (const [n, h] of d.entries()) { if (n.startsWith('_to_delete')) continue; if (h.kind === 'directory') await walk(h, pre + n + '/'); else { const own = ownPath(pre + n, dir.name); if (own) out.add(own); } } };
     await walk(dir, '');
   } catch { /* no folder here */ }
   return out;
@@ -516,7 +525,7 @@ function renderReports() {
       try {
         const dir = currentDir || await idbGet('dir'); if (!dir) { say('Choose your MockTracker folder first.'); return; }
         if (!(await permitted(dir, interactive))) { say('Click "Sync now" to let this page read your folder again.'); return; }
-        const listed = await readDir(dir);
+        const listed = (await readDir(dir)).map((e) => ({ ...e, path: ownPath(e.path, dir.name) })).filter((e) => e.path); // only this person's files
         // only files Mock Tracker made: anything else stops the sync with a big warning, until renamed or skipped
         const { ok: all, strangers } = checkNames(listed);
         const unknown = strangers.filter((e) => !skipped.has(e.path));

@@ -17,6 +17,8 @@ The website sends it files with the person's name and passcode. Nobody has to si
 2. Click **Deploy > Manage deployments**, then the pencil, then **Version: New version > Deploy**. The link stays the same.
 
 ## What it does
+- **Log per month:** `MockTracker/<Name>/index/<YYYY-MM>.json` plus `index/revs.json`. A device downloads only months that changed. An upload rewrites only its own month, so it stays fast after years of use. The old single `sync-index.json` moves in by itself the first time.
+- **Backups come straight from the extension** after every section, and every 5 minutes if Drive was unreachable. The website doesn't need to be open. Choose who is recording in the extension's popup.
 - Files go to `Drive/MockTracker/<Name>/<year>/<month>/…`, with the same layout as the folder on your laptop.
 - It checks content by SHA-256, so the same file is never stored twice.
 - A changed file keeps its old copy in `MockTracker/<Name>/_versions/`.

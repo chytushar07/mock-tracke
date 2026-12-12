@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const li = (ul, text) => { const e = document.createElement('li'); e.textContent = text; ul.appendChild(e); };
-let tab = null, st = null;
+let tab = null, st = null, formOpen = false;
 async function refresh() {
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   st = await chrome.runtime.sendMessage({ type: 'popupStatus', tabId: tab?.id }).catch(() => null);
@@ -15,6 +15,12 @@ async function refresh() {
   const w = $('warn'); w.hidden = !st.warnings.length; w.textContent = st.warnings.map((x) => x.msg).slice(-1).join(' ');
   const ul = $('recent'); ul.textContent = ''; for (const r of st.recent) li(ul, r.file.split('/').pop()); if (!st.recent.length) li(ul, 'Nothing yet');
   const lg = $('log'); lg.textContent = ''; for (const e of st.log) li(lg, `${new Date(e.at).toLocaleTimeString()} · ${e.msg}`); if (!st.log.length) li(lg, 'Nothing yet');
+  const dv = st.drive || {};
+  if (!formOpen) {
+    $('driveform').hidden = !!dv.person; $('dchange').hidden = !dv.person;
+    $('drivestate').textContent = !dv.person ? 'Google Drive backup is off. Choose who is recording:'
+      : `☁ Backing up to ${dv.person}'s Google Drive` + (dv.waiting ? ` · ${dv.waiting} file(s) waiting` : ' · all sent') + (dv.last?.error ? ` · last try failed (${dv.last.error}); retrying every 5 min` : '');
+  }
   $('meta').textContent = `Version ${chrome.runtime.getManifest().version} · site settings v${st.cfgVersion ?? '?'}`;
 }
 const toTab = (msg) => chrome.tabs.sendMessage(tab.id, msg).catch(() => {});
@@ -25,4 +31,10 @@ $('review').onclick = async () => { await toTab({ type: 'captureReview' }); $('s
 $('diag').onclick = async () => { await toTab({ type: 'diagnose' }); $('status').textContent = 'Page layout saved. Send it from the website (Health → Report on GitHub).'; };
 $('resave').onclick = async () => { const r = await chrome.runtime.sendMessage({ type: 'resave' }); $('meta').textContent = `Saved ${r?.count ?? 0} image(s) again.`; };
 $('folder').onclick = () => chrome.downloads.showDefaultFolder();
+$('dchange').onclick = () => { formOpen = true; $('driveform').hidden = false; $('dchange').hidden = true; $('drivestate').textContent = 'Who is recording on this computer?'; };
+$('dsave').onclick = async () => {
+  $('drivestate').textContent = 'Checking…';
+  const r = await chrome.runtime.sendMessage({ type: 'driveSetup', person: $('dperson').value, code: $('dcode').value });
+  if (r?.ok) { formOpen = false; $('dcode').value = ''; refresh(); } else $('drivestate').textContent = (r?.error || 'Could not reach Google Drive') + '. Try again.';
+};
 refresh(); setInterval(refresh, 1500);
