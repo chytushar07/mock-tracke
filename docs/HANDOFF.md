@@ -1,8 +1,8 @@
 # Mock Tracker: the hand-off (single source of truth)
 
-Last updated: 2026-12-12 · Extension **v0.6.2** · Drive script **v2** · Site settings (`adapters.json`) **v7** · 184 module tests + 28 browser tests passing.
+Last updated: 2026-12-12 (access section added) · Extension **v0.6.2** · Drive script **v2** · Site settings (`adapters.json`) **v7** · 184 module tests + 28 browser tests passing.
 
-This document explains **what the product is, how every piece works, every decision taken and why, where everything lives, and how to operate, change and debug it**. It is the first thing to read. `AGENTS.md` is the dated, per-change log (append to it with every commit). `SPEC.md` is the format contract. This file ties them together.
+This document explains **what the product is, how every piece works, every decision taken and why, where everything lives, how to get access to all of it (§13), and how to operate, change and debug it**. It is the first thing to read. `AGENTS.md` is the dated, per-change log (append to it with every commit). `SPEC.md` is the format contract. This file ties them together.
 
 ---
 
@@ -391,7 +391,27 @@ Claude can also read a person's Drive through the script (`list`/`get` with that
 
 ---
 
-## 12. Glossary
+## 13. Access: how a new agent gets everything the previous one had
+
+The private details (passcodes, ready-to-run commands, the laptop's device name) are on a **private page in the owner's Claude account**: **"Mock Tracker access (private)"**, https://claude.ai/artifact/X6yKbcZEKpDhSvA8cL6mEg (slug `f3c79664-ac5a-43d4-8706-b00969338e61`). Only the owner's account can open it. A Claude session on that account reads it with the artifacts tool `read_artifact`, or finds it with `list_artifacts` and the query "Mock Tracker access". **Never copy anything from it into this repo**, an issue, a commit message or a public page.
+
+| Access | What it lets you do | How a new agent gets it | Check |
+|---|---|---|---|
+| **Drive (through the Drive script)** | List, read and add each person's files and dashboard state, with no Google login | Script URL (§0) + the person's name and passcode, from the private page | `GET` the URL → `"v":2`; `list` for both people → `ok:true` |
+| **Drive script code** | Change `Code.gs` behaviour | Edit `apps-script/Code.gs` in the repo; **the owner** pastes it and deploys a New version (an agent can't log in to Google) | Health call shows the new `v` |
+| **GitHub** (`chytushar07/mock-tracke`) | Push code, Pages deploy, issues | Repo tool `add_repo` (owner `chytushar07`, repo `mock-tracke`, access `push`) → clone → `register_repo_root`. If refused, the Claude GitHub App needs access to the repo (claude.ai → Settings → Connectors) | `git push` works; tests pass |
+| **Owner's laptop** (desktop bridge) | Put extension updates in his extension folder; read recordings to check them (ask first) | Only in a chat opened from the **Claude desktop app** on that laptop with `Downloads\MockTracker` and `Downloads\mock-tracke-main` added (+ menu → Add folder). Device name and paths are on the private page | `get_device_info` lists both folders |
+| **Owner's Chrome** (Claude in Chrome) | Inspect a mock site's real page markup to write an adapter | The owner's Chrome with the extension connected; ask before using it | Tabs list returns |
+| **claude.ai copy of the website** | Republish `web/` there | Same Claude account; artifacts tools, slug in §0 | `get_artifact` shows a version |
+| **Daily scheduled job** | Change or pause the auto-fixer | Scheduling tools on the same account, id `trig_01HwCejdrU1HnFHb8KZDKene`; change it only when the owner asks | `list_triggers` shows it |
+| **Siddhi's laptop** | None directly | She updates the extension from the GitHub zip; her data is reachable through the Drive script | Her Drive `list` shows recent files |
+| **Anthropic API key** (GitHub copy's Claude features) | Topic labels and reports outside claude.ai | Kept only in each person's browser; ask the person | — |
+
+**First five minutes for a new agent:** read this file and `AGENTS.md` → open the private access page → run its access check (health, `list` for both people, `add_repo` + tests, `get_artifact`, `list_triggers`, and the bridge only if needed) → tell the owner anything that didn't answer and what he needs to do (usually: open the chat in the desktop app and add the two folders, or redeploy the script).
+
+---
+
+## 14. Glossary
 - **Section / session:** one practice run, saved as one section image. On GMAT Club, one run of Next-Next-Next.
 - **sid:** unique session id inside the image; `sid8` is its first 8 characters, used in file names.
 - **fp:** fingerprint of a question; the same question across attempts.
