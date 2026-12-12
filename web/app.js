@@ -419,17 +419,64 @@ function renderReports() {
   $('#reportbtn').addEventListener('click', writeReport);
   $('#labelbtn').addEventListener('click', labelAll);
   $('#verifybtn').addEventListener('click', verifyKeys);
-  // remembered folder (works on GitHub Pages in Chrome/Edge; not inside the claude.ai frame)
+  // ---- remembered folder + auto-sync (GitHub Pages in Chrome/Edge; not possible inside the claude.ai frame) ----
   if (window.showDirectoryPicker && window === top) {
-    $('#remember').hidden = false;
-    const readDir = async (dir, out = []) => { for await (const [name, h] of dir.entries()) { if (h.kind === 'directory') await readDir(h, out); else if (/\.(png|json)$/i.test(name)) out.push(await h.getFile()); } return out; };
-    const useDir = async (dir) => { if ((await dir.queryPermission({ mode: 'read' })) !== 'granted' && (await dir.requestPermission({ mode: 'read' })) !== 'granted') return; ingestFiles(await readDir(dir)); };
+    $('#remember').hidden = false; $('#syncband').hidden = false;
+    const seen = new Map(); // path -> "size:lastModified" already given to the dashboard
+    const readDir = async (dir, prefix = '', out = []) => {
+      for await (const [name, h] of dir.entries()) {
+        if (name.startsWith('_to_delete')) continue;
+        if (h.kind === 'directory') await readDir(h, prefix + name + '/', out);
+        else out.push({ path: prefix + name, file: await h.getFile() });
+      }
+      return out;
+    };
+    const permitted = async (dir, ask) => (await dir.queryPermission({ mode: 'read' })) === 'granted' || (ask && (await dir.requestPermission({ mode: 'read' })) === 'granted');
+    let drive = null, syncing = false, currentDir = null; // currentDir: the folder chosen in this visit
+    const say = (t) => { $('#syncmsg').textContent = t; };
+    async function syncOnce({ interactive = false } = {}) {
+      if (syncing) return; syncing = true;
+      try {
+        const dir = currentDir || await idbGet('dir'); if (!dir) { say('Choose your MockTracker folder first.'); return; }
+        if (!(await permitted(dir, interactive))) { say('Click "Sync now" to let this page read your folder again.'); return; }
+        const all = await readDir(dir);
+        // dashboard: only files that are new or changed since the last scan
+        const fresh = all.filter((e) => seen.get(e.path) !== `${e.file.size}:${e.file.lastModified}`);
+        for (const e of fresh) seen.set(e.path, `${e.file.size}:${e.file.lastModified}`);
+        const forDash = fresh.filter((e) => /\.(png|json)$/i.test(e.path)).map((e) => e.file);
+        if (forDash.length) await ingestFiles(forDash);
+        // Drive: everything is checked against Drive's index (by content hash), so nothing is uploaded twice
+        if (drive && (drive.connected || interactive || localStorage.getItem('mt-drive-ok'))) {
+          const r = await drive.sync(all, { interactive });
+          const parts = [`${r.uploaded} new`, `${r.updated} updated`, `${r.skipped} already in Drive`];
+          if (r.failed) parts.push(`${r.failed} failed (${r.errors[0]})`);
+          say(`Synced ${new Date().toLocaleTimeString()}: ${parts.join(' · ')}. ${drive.stats().files} files backed up.`);
+        } else say(`Checked ${new Date().toLocaleTimeString()}: ${fresh.length} new or changed file(s) loaded.${drive ? ' Connect Google Drive to back them up.' : ''}`);
+      } catch (e) { say('Sync stopped: ' + (e?.message || e)); }
+      finally { syncing = false; }
+    }
     $('#remember').addEventListener('click', async () => {
       let dir = await idbGet('dir');
       if (!dir) { try { dir = await window.showDirectoryPicker({ id: 'mocktracker', mode: 'read' }); await idbSet('dir', dir); } catch { return; } }
-      useDir(dir);
+      currentDir = dir; $('#syncfolder').textContent = dir.name;
+      $('#remember').textContent = `Reload my MockTracker folder (${dir.name})`;
+      syncOnce({ interactive: true });
     });
-    idbGet('dir').then((d) => { if (d) $('#remember').textContent = `Reload my MockTracker folder (${d.name})`; });
+    $('#syncnow').addEventListener('click', () => syncOnce({ interactive: true }));
+    idbGet('dir').then((d) => { if (d) { $('#remember').textContent = `Reload my MockTracker folder (${d.name})`; $('#syncfolder').textContent = d.name; } });
+    import('./drive-config.js').then(async ({ GOOGLE_CLIENT_ID, AUTO_SYNC_MINUTES }) => {
+      const mins = AUTO_SYNC_MINUTES || 5;
+      $('#syncevery').textContent = String(mins);
+      if (GOOGLE_CLIENT_ID) {
+        const { createDriveSync } = await import('./drive.js');
+        drive = createDriveSync({ clientId: GOOGLE_CLIENT_ID, onStatus: (st) => { if (st.state === 'syncing') say(`Backing up to Google Drive… ${st.done}/${st.total}`); if (st.state === 'connected') { $('#driveconnect').textContent = 'Google Drive connected'; const u = drive.folderUrl(); if (u) { $('#drivelink').href = u; $('#drivelink').hidden = false; } } } });
+        $('#driveconnect').hidden = false;
+        $('#driveconnect').addEventListener('click', async () => { try { await drive.connect(); syncOnce({ interactive: true }); } catch (e) { say(e.message); } });
+      } else $('#drivenote').hidden = false;
+      // automatic: every few minutes while this tab is open and visible
+      setInterval(() => { if (!document.hidden && $('#autosync').checked) syncOnce(); }, mins * 60000);
+      idbGet('dir').then((d) => { if (d && $('#autosync').checked) syncOnce(); });
+    });
   }
   $('#copybtn').addEventListener('click', async () => {
     if (!selected) return;

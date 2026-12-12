@@ -44,7 +44,7 @@ header h1{font-size:clamp(32px,5vw,48px)}header p{margin:6px 0 0;max-width:60ch;
 #drop.over{background:var(--omr-soft)}#drop .lab{flex:1 1 260px}#drop .lab b{font-size:18px}
 .filebtn{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid var(--omr);cursor:pointer;background:var(--bg)}
 .filebtn input{position:absolute;opacity:0;width:1px;height:1px}
-#prog{width:100%;accent-color:var(--omr)}#progmsg,#labelmsg,#storemsg{font-size:14px;margin:8px 0 0}
+#prog{width:100%;accent-color:var(--omr)}.sync{margin-top:12px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--paper)}#progmsg,#labelmsg,#storemsg{font-size:14px;margin:8px 0 0}
 </style>
 <section class="band" style="padding-bottom:0"><div class="wrap">
   <div id="drop">
@@ -54,6 +54,17 @@ header h1{font-size:clamp(32px,5vw,48px)}header p{margin:6px 0 0;max-width:60ch;
     <button id="remember" type="button" hidden>Choose &amp; remember my MockTracker folder</button>
     <button id="labelbtn" type="button" hidden>Classify questions by topic</button>
     <button id="verifybtn" type="button" hidden>Check answer keys with Claude</button>
+  </div>
+  <div id="syncband" class="sync" hidden>
+    <b>Folder sync</b> <span class="muted">· folder: <span id="syncfolder">not chosen</span> · checks every <span id="syncevery">5</span> min while this tab is open</span>
+    <div class="reprow" style="margin-top:8px">
+      <button id="syncnow" type="button">Sync now</button>
+      <label class="muted" style="display:flex;gap:6px;align-items:center"><input id="autosync" type="checkbox" checked> Auto-sync</label>
+      <button id="driveconnect" type="button" class="primary" hidden>Connect Google Drive</button>
+      <a id="drivelink" target="_blank" rel="noopener" hidden>Open the backup in Drive</a>
+    </div>
+    <p id="drivenote" class="muted" style="font-size:13px" hidden>Google Drive backup appears here once the site's Google sign-in is set up.</p>
+    <p id="syncmsg" class="muted" style="font-size:14px;margin:6px 0 0" aria-live="polite"></p>
   </div>
   <progress id="prog" value="0" max="1" hidden></progress>
   <p id="progmsg" aria-live="polite"></p><p id="labelmsg" class="muted" aria-live="polite"></p><p id="storemsg" class="muted"></p>

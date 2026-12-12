@@ -1,0 +1,101 @@
+// Folder auto-sync + Google Drive backup on the GitHub-hosted dashboard, with Google mocked.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http';
+import { chromium } from '/opt/npm-tools/node_modules/playwright/index.mjs';
+import { encodeSession, encodeQuestion, decode } from '../../codec/mtpng.js';
+import { makeSection } from '../independent/fixtures.mjs';
+
+const ROOT = new URL('../../web/', import.meta.url).pathname;
+test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a new version', async (t) => {
+  // a small MockTracker folder
+  const { session } = makeSection({ seed: 7, exam: 'GMAT', section: 'Verbal', nMcq: 3, nTita: 0, topicsPreset: true });
+  const sec = await encodeSession(session); const d = await decode(sec);
+  const q1 = await encodeQuestion({ meta: d.meta, i: 0, question: d.questions[0], metrics: {} }, { w: 50, h: 20, rgb: new Uint8Array(3000).fill(200) });
+  const files = { '2026/12/s.png': sec, '2026/12/s/Q1.png': q1, '2026/12/s/links.txt': Buffer.from('Q1\thttps://x\n'), '2026/12/copy-of-q1.png': q1 };
+  const b64 = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, Buffer.from(v).toString('base64')]));
+
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/drive-config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end("export const GOOGLE_CLIENT_ID='test.apps.googleusercontent.com'; export const AUTO_SYNC_MINUTES=5;"); }
+    const p = path.join(ROOT, u.pathname.replace(/^\/$/, '/index.html'));
+    if (!p.startsWith(ROOT) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': p.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' }); fs.createReadStream(p).pipe(res);
+  });
+  await new Promise((r) => srv.listen(8767, '127.0.0.1', r));
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true });
+  t.after(() => { browser.close().catch(() => {}); srv.close(); });
+  const page = await browser.newPage();
+  const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+
+  // fake folder picker: an in-memory MockTracker folder the test can change
+  await page.addInitScript((b64) => {
+    const files = {}; for (const [k, v] of Object.entries(b64)) files[k] = { bytes: Uint8Array.from(atob(v), (c) => c.charCodeAt(0)), mtime: 1000 };
+    window.__files = files;
+    const dirAt = (prefix, name) => ({
+      kind: 'directory', name,
+      async queryPermission() { return 'granted'; }, async requestPermission() { return 'granted'; },
+      async *entries() {
+        const kids = new Map();
+        for (const p of Object.keys(window.__files)) if (p.startsWith(prefix)) { const rest = p.slice(prefix.length); const [first, ...more] = rest.split('/'); kids.set(first, more.length ? 'dir' : 'file'); }
+        for (const [n, kind] of kids) {
+          if (kind === 'dir') yield [n, dirAt(prefix + n + '/', n)];
+          else { const f = window.__files[prefix + n]; yield [n, { kind: 'file', name: n, async getFile() { return new File([f.bytes], n, { lastModified: f.mtime, type: n.endsWith('.png') ? 'image/png' : 'text/plain' }); } }]; }
+        }
+      },
+    });
+    window.showDirectoryPicker = async () => dirAt('', 'MockTracker');
+  }, b64);
+
+  // fake Google sign-in + fake Drive
+  await page.route('https://accounts.google.com/gsi/client', (r) => r.fulfill({ contentType: 'text/javascript', body: "window.google={accounts:{oauth2:{initTokenClient:(c)=>({callback:c.callback,requestAccessToken(){setTimeout(()=>this.callback({access_token:'tok',expires_in:3600}),10)}})}}};" }));
+  const drive = new Map(); let nextId = 1; const uploads = []; const revisions = {};
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+  await page.route('https://www.googleapis.com/**', async (route) => {
+    const req = route.request(); const u = new URL(req.url());
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const json = (o) => route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(o) });
+    const idm = u.pathname.match(/files\/([^/]+)$/);
+    if (u.pathname === '/drive/v3/files' && req.method() === 'GET') {
+      const qy = u.searchParams.get('q'); const name = qy.match(/name='([^']*)'/)[1]; const parent = qy.match(/'([^']+)' in parents/)[1];
+      return json({ files: [...drive.values()].filter((f) => f.name === name && f.parent === parent).map((f) => ({ id: f.id, name: f.name, mimeType: f.mimeType })) });
+    }
+    if (u.pathname === '/drive/v3/files' && req.method() === 'POST') { const m = JSON.parse(req.postData()); const id = 'f' + nextId++; drive.set(id, { id, name: m.name, parent: m.parents[0], mimeType: m.mimeType }); return json({ id }); }
+    if (u.pathname === '/upload/drive/v3/files' && req.method() === 'POST') {
+      const body = req.postDataBuffer().toString('latin1'); const meta = JSON.parse(body.match(/\{.*\}/)[0]);
+      const id = 'f' + nextId++; drive.set(id, { id, name: meta.name, parent: meta.parents[0], sha: meta.appProperties?.sha256, content: body }); uploads.push(meta.name); revisions[id] = 1; return json({ id });
+    }
+    if (idm && u.pathname.startsWith('/upload/') && req.method() === 'PATCH') { const f = drive.get(idm[1]); f.content = req.postDataBuffer().toString('latin1'); revisions[idm[1]] = (revisions[idm[1]] || 1) + 1; return json({ id: f.id }); }
+    if (idm && req.method() === 'PATCH') return json({ id: idm[1] });
+    if (idm && u.searchParams.get('alt') === 'media') return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: drive.get(idm[1]).content });
+    return route.fulfill({ status: 404, headers: cors, body: 'unhandled ' + req.method() + ' ' + u.pathname });
+  });
+
+  await page.goto('http://127.0.0.1:8767/');
+  await page.waitForSelector('#driveconnect:not([hidden])');
+  await page.evaluate(() => { window.__msgs = []; new MutationObserver(() => window.__msgs.push(document.querySelector('#syncmsg').textContent)).observe(document.querySelector('#syncmsg'), { childList: true, characterData: true, subtree: true }); });
+  await page.click('#driveconnect'); // first: sign in to Google
+  await page.waitForFunction(() => /connected/.test(document.querySelector('#driveconnect').textContent), null, { timeout: 20000 });
+  await page.click('#remember'); // then: choose the folder -> loads the dashboard and backs up
+  await page.waitForFunction(() => /^Synced/.test(document.querySelector('#syncmsg').textContent), null, { timeout: 20000 });
+  assert.equal(await page.textContent('#kpi-sessions'), '1', 'dashboard loaded the section from the folder');
+  const m1 = await page.textContent('#syncmsg');
+  assert.match(m1, /3 new · 0 updated · 1 already in Drive/, m1);
+  assert.deepEqual(uploads.sort(), ['Q1.png', 'links.txt', 's.png', 'sync-index.json'].sort(), 'the renamed copy was not uploaded');
+  const folders = [...drive.values()].filter((f) => f.mimeType).map((f) => f.name).sort();
+  assert.deepEqual(folders, ['12', '2026', 'MockTracker', 's'], 'same folder layout in Drive');
+
+  await page.click('#syncnow');
+  await page.waitForFunction((prev) => document.querySelector('#syncmsg').textContent !== prev && /^Synced/.test(document.querySelector('#syncmsg').textContent), m1, { timeout: 20000 });
+  assert.match(await page.textContent('#syncmsg'), /0 new · 0 updated · 4 already in Drive/);
+
+  await page.evaluate(() => { const f = window.__files['2026/12/s/links.txt']; f.bytes = new TextEncoder().encode('Q1\thttps://y\n'); f.mtime = 2000; });
+  const m2 = await page.textContent('#syncmsg');
+  await page.click('#syncnow');
+  await page.waitForFunction((prev) => { const t = document.querySelector('#syncmsg').textContent; return t !== prev && /^Synced/.test(t); }, m2, { timeout: 20000 });
+  assert.match(await page.textContent('#syncmsg'), /0 new · 1 updated · 3 already in Drive/);
+  const linksId = [...drive.values()].find((f) => f.name === 'links.txt').id;
+  assert.equal(revisions[linksId], 2, 'changed file kept as a new version');
+  assert.equal(await page.isVisible('#drivelink'), true);
+  assert.deepEqual(errors, []);
+});
