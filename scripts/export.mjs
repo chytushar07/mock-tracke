@@ -4,7 +4,8 @@
 // Writes: attempts.csv (one row per question attempt, with every metric), events.csv (every click, change, visit,
 // focus and idle event with its time), sessions.csv, questions.jsonl (full question text, options, answer key,
 // solution, links and the saved question/answer HTML), skipped.txt (files that could not be read, and why).
-// Reads every .png (sections, question images, review images); labels and review patches are applied.
+// Reads every .png (sections, question images, review images); answer keys from review pages and the website's
+// topics and answer-key checks (dashboard-state.json, if it is in the folder) are applied.
 import fs from 'node:fs'; import path from 'node:path';
 import { decode } from '../codec/mtpng.js';
 import { computeMetrics } from '../codec/metrics.js';
@@ -33,13 +34,17 @@ for (const r of reviews) for (const p of r.review?.patches || []) {
   Object.assign(q, p.set); if ('answer' in p.set && !('correct' in p.set)) delete q.correct; // re-derived from the new key
 }
 
+// what the website worked out (Claude's topics, your corrections, answer-key checks), from dashboard-state.json in the zip
+const stFile = walk(src).find((f) => path.basename(f) === 'dashboard-state.json');
+const st = stFile ? JSON.parse(fs.readFileSync(stFile, 'utf8')) : {};
+const labels = new Map(st.labels || []), verdicts = new Map(st.verdicts || []);
 const attempts = [], events = [], sess = [], qjson = [];
 for (const s of [...sessions.values()].sort((a, b) => String(a.meta.startUtc).localeCompare(String(b.meta.startUtc)))) {
   const m = s.meta, rows = computeMetrics(s);
   sess.push({ sid: m.sid, person: m.person || '', exam: m.exam, platform: m.platform, mock: m.mock, section: m.section, startUtc: m.startUtc, durationMs: m.durationMs, questions: s.questions.length, endReason: m.endReason, recovered: m.recovered, ext: m.ext, level: s.level, file: s.file });
   for (const q of s.questions) {
     const r = rows.find((x) => x.i === q.i) || {}; const qi = questionImgs.get(`${m.sid}:${q.i}`);
-    attempts.push({ sid: m.sid, person: m.person || '', exam: m.exam, mock: m.mock, section: m.section, date: m.startUtc, i: q.i, label: q.label, fp: q.fp, topic: q.topic, subtopic: q.subtopic, difficulty: q.difficulty,
+    attempts.push({ sid: m.sid, person: m.person || '', exam: m.exam, mock: m.mock, section: m.section, date: m.startUtc, i: q.i, label: q.label, fp: q.fp, topic: labels.get(q.fp)?.topic ?? q.topic, subtopic: labels.get(q.fp)?.subtopic ?? q.subtopic, difficulty: labels.get(q.fp)?.difficulty ?? q.difficulty, topicBy: labels.get(q.fp)?.source || (q.topic ? 'site' : ''), keyCheck: verdicts.get(q.fp)?.verdict || '',
       final: r.final, answer: r.answer, correct: r.correct, timeMs: r.timeMs, readMs: r.readMs, visits: r.visits, changes: r.changes, trail: r.trail, hoverOpts: r.hoverOpts, focusLostMs: r.focusLostMs, idleMs: r.idleMs, marked: r.marked, patterns: r.patterns,
       prefilled: q.prefilled, url: q.url, hasPicture: !!qi, hasQuestionHtml: !!qi?.html?.question, hasAnswerHtml: !!qi?.html?.answer });
     qjson.push(JSON.stringify({ sid: m.sid, i: q.i, label: q.label, fp: q.fp, stem: q.stem, options: q.options, answer: q.answer, answerSource: q.answerSource, solution: q.solution, url: q.url, title: q.title, html: qi?.html || null, picture: qi?.file || null }));

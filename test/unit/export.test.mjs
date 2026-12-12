@@ -14,12 +14,14 @@ test('export: attempts, events, sessions and questions with HTML come out of a D
   const q = d.questions[0];
   put(fileName({ ...d.meta, kind: 'question', label: q.label }).replace(/^MockTracker\//, ''), await encodeQuestion({ meta: d.meta, i: q.i, question: q, metrics: {}, html: { question: '<div class="q">What is 2+2?</div>', answer: '<div class="q">What is 2+2? <b>4</b></div>' } }));
   put('2026/12/broken.png', 'not a png');
+  put('dashboard-state.json', JSON.stringify({ labels: [[q.fp, { topic: 'Number systems', source: 'user' }]], verdicts: [[q.fp, { verdict: 'agree' }]] }));
   const outDir = path.join(dir, '_export');
   const msg = execFileSync(process.execPath, [new URL('../../scripts/export.mjs', import.meta.url).pathname, dir, outDir], { encoding: 'utf8' });
   assert.match(msg, /1 section\(s\), 4 attempt\(s\), \d+ event\(s\), 1 question image\(s\), 1 skipped/);
   const attempts = fs.readFileSync(path.join(outDir, 'attempts.csv'), 'utf8').trim().split('\n');
   assert.equal(attempts.length, 5);
   assert.match(attempts[0], /timeMs,readMs,visits,changes,trail/);
+  assert.match(attempts[1], /Number systems,.*,user,agree,/, 'website topics and answer checks are in the export');
   assert.ok(fs.readFileSync(path.join(outDir, 'events.csv'), 'utf8').split('\n').length > 5);
   const qs = fs.readFileSync(path.join(outDir, 'questions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(qs[0].html.answer, '<div class="q">What is 2+2? <b>4</b></div>', 'the saved HTML is in the export');
