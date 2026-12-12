@@ -23,7 +23,7 @@ function loadGis() {
   });
 }
 
-export function createDriveSync({ clientId, onStatus = () => {} }) {
+export function createDriveSync({ clientId, profile = null, okKey = 'mt-drive-ok', onStatus = () => {} }) {
   let token = null, tokenExp = 0, tokenClient = null, rootId = null, indexId = null;
   let index = { v: 1, files: {}, byHash: {} };
   const folders = new Map(); // relative folder path -> Drive id
@@ -39,11 +39,11 @@ export function createDriveSync({ clientId, onStatus = () => {} }) {
       tokenClient.callback = (r) => {
         if (r.error || !r.access_token) return rej(new Error(r.error_description || r.error || 'Google sign-in failed'));
         token = r.access_token; tokenExp = Date.now() + (Number(r.expires_in) || 3600) * 1000;
-        try { localStorage.setItem('mt-drive-ok', '1'); } catch { /* ignore */ }
+        try { localStorage.setItem(okKey, '1'); } catch { /* ignore */ }
         res(token);
       };
       tokenClient.error_callback = (e) => rej(new Error(e?.type === 'popup_closed' ? 'Sign-in window was closed' : 'Google sign-in needs a click: press "Connect Google Drive"'));
-      tokenClient.requestAccessToken({ prompt: interactive ? (localStorage.getItem('mt-drive-ok') ? '' : 'consent') : '' });
+      tokenClient.requestAccessToken({ prompt: interactive ? (localStorage.getItem(okKey) ? '' : 'consent') : '' });
     }));
   }
   async function api(url, opts = {}, retry = true) {
@@ -84,6 +84,7 @@ export function createDriveSync({ clientId, onStatus = () => {} }) {
   }
   async function loadIndex() {
     rootId = (await findChild('root', ROOT_NAME, FOLDER))?.id || await createFolder('root', ROOT_NAME);
+    if (profile) rootId = (await findChild(rootId, profile, FOLDER))?.id || await createFolder(rootId, profile); // Drive/MockTracker/<name>/
     const f = await findChild(rootId, INDEX_NAME);
     if (f) { indexId = f.id; try { index = await (await api(`${API}/files/${f.id}?alt=media`)).json(); index.files ||= {}; index.byHash ||= {}; } catch { /* rebuild */ } }
   }

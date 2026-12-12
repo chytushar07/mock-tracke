@@ -10,6 +10,18 @@ const LETTER = 'ABCDEF';
 const ansText = (v) => (v == null || v === '' ? '—' : typeof v === 'number' ? (LETTER[v] ?? String(v)) : String(v));
 const PATTERN = { second_guess: 'Changed away from the right answer', rush: 'Rushed and wrong', sink: 'Time sink (>2.5× median)', lucky: 'Fast lucky guess', unattempted: 'Skipped' };
 
+// ---------- who is using the dashboard: friends share one Google + one Claude account, so each name keeps its own space ----------
+import { currentProfile, currentCode, askProfile, logout } from './profiles.js';
+import { checkNames } from './names.js';
+const PROFILE = currentProfile() || await askProfile();
+{
+  const who = document.getElementById('whoami');
+  if (who) { who.hidden = false; who.querySelector('b').textContent = PROFILE; who.querySelector('button').onclick = () => { logout(); location.reload(); }; }
+}
+// every saved setting belongs to one person; Tushar keeps the keys used before profiles existed, so his history stays put
+const LEGACY = 'Tushar';
+const pkey = (k) => (PROFILE === LEGACY ? k : `${PROFILE}:${k}`);
+
 let H = new History();
 let db = null, uid = null, sample = null, col = null;
 let selected = null, busy = false, stopLabel = false;
@@ -22,8 +34,8 @@ const qImages = new Map(); // qid "sid:i" -> {url, data} from per-question image
 const LS = { key: 'mt-anthropic-key', model: 'mt-model' };
 const lsGet = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const lsSet = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* storage blocked */ } };
-const apiKey = () => lsGet(LS.key);
-const modelName = () => lsGet(LS.model) || 'claude-sonnet-5-5';
+const apiKey = () => lsGet(pkey(LS.key));
+const modelName = () => lsGet(pkey(LS.model)) || 'claude-sonnet-5-5';
 const aiReady = () => !!sample || !!apiKey();
 async function askClaude(prompt, { json = false, tier = 'default', onText } = {}) {
   if (sample) return json ? sample.json(prompt, { modelTier: tier }) : (await sample(prompt, { modelTier: tier, onText })).text;
@@ -42,8 +54,8 @@ async function askClaude(prompt, { json = false, tier = 'default', onText } = {}
 
 // ---------- local cache in this browser (used when the page runs outside claude.ai) ----------
 function idb() { return new Promise((res, rej) => { const r = indexedDB.open('mocktracker', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
-async function idbGet(k) { try { const d = await idb(); return await new Promise((res) => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); } catch { return undefined; } }
-async function idbSet(k, v) { try { const d = await idb(); await new Promise((res) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch { /* private mode */ } }
+async function idbGet(k) { try { const d = await idb(); return await new Promise((res) => { const q = d.transaction('kv').objectStore('kv').get(pkey(k)); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); } catch { return undefined; } }
+async function idbSet(k, v) { try { const d = await idb(); await new Promise((res) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, pkey(k)); t.oncomplete = res; t.onerror = res; }); } catch { /* private mode */ } }
 const saveLocal = () => idbSet('state', clean({ labels: [...H.labels.entries()], reports: H.reports, verdicts: [...H.verdicts.entries()] }));
 async function saveVerdicts(list) {
   const touched = new Set();
@@ -433,20 +445,34 @@ function renderReports() {
     };
     const permitted = async (dir, ask) => (await dir.queryPermission({ mode: 'read' })) === 'granted' || (ask && (await dir.requestPermission({ mode: 'read' })) === 'granted');
     let drive = null, syncing = false, currentDir = null; // currentDir: the folder chosen in this visit
+    const skipped = new Set(); // odd files the person chose to skip in this visit
+    $('#strangerskip').addEventListener('click', () => { for (const li of $('#strangerlist').children) skipped.add(li.textContent); $('#strangers').hidden = true; syncOnce({ interactive: true }); });
     const say = (t) => { $('#syncmsg').textContent = t; };
     async function syncOnce({ interactive = false } = {}) {
       if (syncing) return; syncing = true;
       try {
         const dir = currentDir || await idbGet('dir'); if (!dir) { say('Choose your MockTracker folder first.'); return; }
         if (!(await permitted(dir, interactive))) { say('Click "Sync now" to let this page read your folder again.'); return; }
-        const all = await readDir(dir);
+        const listed = await readDir(dir);
+        // only files Mock Tracker made: anything else stops the sync with a big warning, until renamed or skipped
+        const { ok: all, strangers } = checkNames(listed);
+        const unknown = strangers.filter((e) => !skipped.has(e.path));
+        $('#strangers').hidden = !unknown.length;
+        if (unknown.length) {
+          const ul = $('#strangerlist'); ul.textContent = '';
+          for (const e of unknown.slice(0, 50)) ul.append(el('li', '', e.path));
+          if (unknown.length > 50) ul.append(el('li', '', `…and ${unknown.length - 50} more`));
+          say(`Sync stopped: ${unknown.length} file(s) not made by Mock Tracker (see the red box).`);
+          $('#strangers').scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
         // dashboard: only files that are new or changed since the last scan
         const fresh = all.filter((e) => seen.get(e.path) !== `${e.file.size}:${e.file.lastModified}`);
         for (const e of fresh) seen.set(e.path, `${e.file.size}:${e.file.lastModified}`);
         const forDash = fresh.filter((e) => /\.(png|json)$/i.test(e.path)).map((e) => e.file);
         if (forDash.length) await ingestFiles(forDash);
         // Drive: everything is checked against Drive's index (by content hash), so nothing is uploaded twice
-        if (drive && (drive.connected || interactive || localStorage.getItem('mt-drive-ok'))) {
+        if (drive && (drive.connected || interactive || localStorage.getItem(pkey('mt-drive-ok')) || drive.kind === 'script')) {
           const r = await drive.sync(all, { interactive });
           const parts = [`${r.uploaded} new`, `${r.updated} updated`, `${r.skipped} already in Drive`];
           if (r.failed) parts.push(`${r.failed} failed (${r.errors[0]})`);
@@ -457,19 +483,25 @@ function renderReports() {
     }
     $('#remember').addEventListener('click', async () => {
       let dir = await idbGet('dir');
-      if (!dir) { try { dir = await window.showDirectoryPicker({ id: 'mocktracker', mode: 'read' }); await idbSet('dir', dir); } catch { return; } }
+      if (!dir) { try { dir = await window.showDirectoryPicker({ id: 'mocktracker-' + (PROFILE || 'me').toLowerCase(), mode: 'read' }); await idbSet('dir', dir); } catch { return; } }
       currentDir = dir; $('#syncfolder').textContent = dir.name;
       $('#remember').textContent = `Reload my MockTracker folder (${dir.name})`;
       syncOnce({ interactive: true });
     });
     $('#syncnow').addEventListener('click', () => syncOnce({ interactive: true }));
     idbGet('dir').then((d) => { if (d) { $('#remember').textContent = `Reload my MockTracker folder (${d.name})`; $('#syncfolder').textContent = d.name; } });
-    import('./drive-config.js').then(async ({ GOOGLE_CLIENT_ID, AUTO_SYNC_MINUTES }) => {
+    import('./drive-config.js').then(async ({ GOOGLE_CLIENT_ID, AUTO_SYNC_MINUTES, UPLOAD_URL }) => {
       const mins = AUTO_SYNC_MINUTES || 5;
       $('#syncevery').textContent = String(mins);
-      if (GOOGLE_CLIENT_ID) {
+      const showFolder = () => { const u = drive.folderUrl(); if (u) { $('#drivelink').href = u; $('#drivelink').hidden = false; } };
+      if (UPLOAD_URL) { // owner's Apps Script: nobody signs in to Google, files land in MockTracker/<name>/
+        const { createScriptSync } = await import('./uploader.js');
+        drive = createScriptSync({ url: UPLOAD_URL, profile: PROFILE, code: currentCode(), onStatus: (st) => { if (st.state === 'syncing') say(`Backing up to Google Drive… ${st.done}/${st.total}`); } });
+        $('#driveconnect').hidden = false; $('#driveconnect').disabled = true; $('#driveconnect').textContent = 'Google Drive: saving to ' + PROFILE + "'s folder";
+        drive.connect().then(showFolder).catch((e) => { $('#driveconnect').textContent = 'Google Drive not reachable'; say(e.message); });
+      } else if (GOOGLE_CLIENT_ID) {
         const { createDriveSync } = await import('./drive.js');
-        drive = createDriveSync({ clientId: GOOGLE_CLIENT_ID, onStatus: (st) => { if (st.state === 'syncing') say(`Backing up to Google Drive… ${st.done}/${st.total}`); if (st.state === 'connected') { $('#driveconnect').textContent = 'Google Drive connected'; const u = drive.folderUrl(); if (u) { $('#drivelink').href = u; $('#drivelink').hidden = false; } } } });
+        drive = createDriveSync({ clientId: GOOGLE_CLIENT_ID, profile: PROFILE, okKey: pkey('mt-drive-ok'), onStatus: (st) => { if (st.state === 'syncing') say(`Backing up to Google Drive… ${st.done}/${st.total}`); if (st.state === 'connected') { $('#driveconnect').textContent = 'Google Drive connected'; const u = drive.folderUrl(); if (u) { $('#drivelink').href = u; $('#drivelink').hidden = false; } } } });
         $('#driveconnect').hidden = false;
         $('#driveconnect').addEventListener('click', async () => { try { await drive.connect(); syncOnce({ interactive: true }); } catch (e) { say(e.message); } });
       } else $('#drivenote').hidden = false;
@@ -485,8 +517,8 @@ function renderReports() {
     catch { const t = $('#report'); t.textContent = ''; const ta = el('textarea'); ta.value = p; ta.rows = 10; ta.style.width = '100%'; t.append(el('p', 'muted', 'Copy this text and paste it into a chat on claude.ai:'), ta); ta.select(); }
   });
   $('#keyin').value = apiKey(); $('#modelin').value = modelName();
-  $('#keysave').addEventListener('click', () => { lsSet(LS.key, $('#keyin').value.trim()); lsSet(LS.model, $('#modelin').value.trim()); $('#keymsg').textContent = apiKey() ? 'Saved in this browser only.' : 'Removed.'; render(); });
-  $('#keyforget').addEventListener('click', () => { lsSet(LS.key, ''); $('#keyin').value = ''; $('#keymsg').textContent = 'Key removed from this browser.'; render(); });
+  $('#keysave').addEventListener('click', () => { lsSet(pkey(LS.key), $('#keyin').value.trim()); lsSet(pkey(LS.model), $('#modelin').value.trim()); $('#keymsg').textContent = apiKey() ? 'Saved in this browser only.' : 'Removed.'; render(); });
+  $('#keyforget').addEventListener('click', () => { lsSet(pkey(LS.key), ''); $('#keyin').value = ''; $('#keymsg').textContent = 'Key removed from this browser.'; render(); });
   render();
   (async () => {
     const use = window.claude?.use;
@@ -499,7 +531,7 @@ function renderReports() {
     const [d, u, s] = await Promise.all([use('db'), use('user'), use('sample')]);
     sample = s;
     if (d && u) {
-      try { uid = await u.id(); db = d; col = db.collection('data/users/' + uid); await loadAll(); $('#storemsg').textContent = 'Your history is saved privately to your account.'; }
+      try { uid = await u.id(); db = d; col = db.collection(PROFILE === LEGACY ? 'data/users/' + uid : 'data/users/' + uid + '/people/' + PROFILE.toLowerCase()); await loadAll(); $('#storemsg').textContent = 'History for ' + PROFILE + ' is saved to your account.'; }
       catch (e) { $('#storemsg').textContent = 'History could not be loaded (' + e.message + '); uploads still work for this visit.'; col = null; }
     } else $('#storemsg').textContent = 'History is kept only while this tab is open.';
     render();

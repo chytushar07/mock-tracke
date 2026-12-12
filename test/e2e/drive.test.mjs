@@ -12,7 +12,8 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   const { session } = makeSection({ seed: 7, exam: 'GMAT', section: 'Verbal', nMcq: 3, nTita: 0, topicsPreset: true });
   const sec = await encodeSession(session); const d = await decode(sec);
   const q1 = await encodeQuestion({ meta: d.meta, i: 0, question: d.questions[0], metrics: {} }, { w: 50, h: 20, rgb: new Uint8Array(3000).fill(200) });
-  const files = { '2026/12/s.png': sec, '2026/12/s/Q1.png': q1, '2026/12/s/links.txt': Buffer.from('Q1\thttps://x\n'), '2026/12/copy-of-q1.png': q1 };
+  const S = '2026/12/2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34';
+  const files = { [S + '.png']: sec, [S + '/Q1.png']: q1, [S + '/links.txt']: Buffer.from('Q1\thttps://x\n'), [S + '/Q1 (1).png']: q1, 'my notes.png': q1, 'desktop.ini': Buffer.from('[x]') };
   const b64 = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, Buffer.from(v).toString('base64')]));
 
   const srv = http.createServer((req, res) => {
@@ -29,6 +30,7 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
 
   // fake folder picker: an in-memory MockTracker folder the test can change
+  await page.addInitScript(() => localStorage.setItem('mt-profile', JSON.stringify({ name: 'Siddhi' })));
   await page.addInitScript((b64) => {
     const files = {}; for (const [k, v] of Object.entries(b64)) files[k] = { bytes: Uint8Array.from(atob(v), (c) => c.charCodeAt(0)), mtime: 1000 };
     window.__files = files;
@@ -76,20 +78,25 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   await page.evaluate(() => { window.__msgs = []; new MutationObserver(() => window.__msgs.push(document.querySelector('#syncmsg').textContent)).observe(document.querySelector('#syncmsg'), { childList: true, characterData: true, subtree: true }); });
   await page.click('#driveconnect'); // first: sign in to Google
   await page.waitForFunction(() => /connected/.test(document.querySelector('#driveconnect').textContent), null, { timeout: 20000 });
-  await page.click('#remember'); // then: choose the folder -> loads the dashboard and backs up
+  await page.click('#remember'); // then: choose the folder; a file Mock Tracker did not make stops everything
+  await page.waitForSelector('#strangers:not([hidden])', { timeout: 20000 });
+  assert.match(await page.textContent('#strangerlist'), /my notes\.png/);
+  assert.doesNotMatch(await page.textContent('#strangerlist'), /desktop\.ini/, 'Windows system files are ignored');
+  assert.equal(uploads.length, 0, 'nothing uploaded while stopped');
+  await page.click('#strangerskip'); // skip it -> loads the dashboard and backs up
   await page.waitForFunction(() => /^Synced/.test(document.querySelector('#syncmsg').textContent), null, { timeout: 20000 });
   assert.equal(await page.textContent('#kpi-sessions'), '1', 'dashboard loaded the section from the folder');
   const m1 = await page.textContent('#syncmsg');
   assert.match(m1, /3 new · 0 updated · 1 already in Drive/, m1);
-  assert.deepEqual(uploads.sort(), ['Q1.png', 'links.txt', 's.png', 'sync-index.json'].sort(), 'the renamed copy was not uploaded');
+  assert.deepEqual(uploads.sort(), ['Q1.png', 'links.txt', '2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34.png', 'sync-index.json'].sort(), 'the duplicate copy was not uploaded');
   const folders = [...drive.values()].filter((f) => f.mimeType).map((f) => f.name).sort();
-  assert.deepEqual(folders, ['12', '2026', 'MockTracker', 's'], 'same folder layout in Drive');
+  assert.deepEqual(folders, ['12', '2026', '2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34', 'MockTracker', 'Siddhi'], 'same folder layout in Drive, inside her own folder');
 
   await page.click('#syncnow');
   await page.waitForFunction((prev) => document.querySelector('#syncmsg').textContent !== prev && /^Synced/.test(document.querySelector('#syncmsg').textContent), m1, { timeout: 20000 });
   assert.match(await page.textContent('#syncmsg'), /0 new · 0 updated · 4 already in Drive/);
 
-  await page.evaluate(() => { const f = window.__files['2026/12/s/links.txt']; f.bytes = new TextEncoder().encode('Q1\thttps://y\n'); f.mtime = 2000; });
+  await page.evaluate(() => { const f = window.__files['2026/12/2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34/links.txt']; f.bytes = new TextEncoder().encode('Q1\thttps://y\n'); f.mtime = 2000; });
   const m2 = await page.textContent('#syncmsg');
   await page.click('#syncnow');
   await page.waitForFunction((prev) => { const t = document.querySelector('#syncmsg').textContent; return t !== prev && /^Synced/.test(t); }, m2, { timeout: 20000 });

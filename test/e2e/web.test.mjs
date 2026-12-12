@@ -38,6 +38,14 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const errors = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto('http://127.0.0.1:8766/');
+  // who is studying: a wrong passcode is refused, the right one opens that person's dashboard
+  await page.waitForSelector('#who:not([hidden])');
+  await page.click('.who-name:text("Siddhi")'); await page.fill('#who-code', '0705'); await page.click('#who-form button[type=submit]');
+  await page.waitForFunction(() => /not right/.test(document.querySelector('#who-err').textContent));
+  assert.equal(await page.isVisible('#who'), true, 'still asks after a wrong passcode');
+  await page.fill('#who-code', '0507'); await page.click('#who-form button[type=submit]');
+  await page.waitForSelector('#who', { state: 'hidden' });
+  assert.equal(await page.textContent('#whoami b'), 'Siddhi');
   await page.setInputFiles('#files', fs.readdirSync(dir).map((f) => path.join(dir, f)));
   await page.waitForFunction(() => /new section/.test(document.querySelector('#progmsg').textContent), null, { timeout: 60000 });
   const msg = await page.textContent('#progmsg');
@@ -105,6 +113,15 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   await page.selectOption('#qdetail select', { index: 2 });
   await page.click('#qdetail button');
   await page.waitForFunction(() => /set by you/.test(document.querySelector('#qdetail').textContent), null, { timeout: 5000 });
+  // after a reload she is still remembered; switching user asks again and Tushar does not see her labels
+  await page.reload(); await page.waitForSelector('#whoami:not([hidden])');
+  assert.equal(await page.isVisible('#who'), false, 'remembered after reload');
+  await page.click('#whoami button'); await page.waitForSelector('#who:not([hidden])');
+  await page.click('.who-name:text("Tushar")'); await page.fill('#who-code', '0705'); await page.click('#who-form button[type=submit]');
+  await page.waitForSelector('#who', { state: 'hidden' });
+  assert.equal(await page.textContent('#whoami b'), 'Tushar');
+  const keys = await page.evaluate(() => new Promise((res) => { const r = indexedDB.open('mocktracker', 1); r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').getAllKeys(); q.onsuccess = () => res(q.result); }; }));
+  assert.ok(keys.includes('Siddhi:state') && !keys.includes('state'), 'Siddhi saved under her own name only: ' + keys);
   await browser.close(); srv.close();
   assert.equal(overflow, false, 'no horizontal scroll on a phone');
   assert.deepEqual(errors.filter((e) => !/favicon|status of 404/.test(e)), []); // favicon.ico 404 from the test server only
