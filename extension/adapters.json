@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "updated": "2026-12-10",
   "notes": "DATA ONLY. Fetched daily by the extension from GitHub, so site fixes arrive without reinstalling. hosts are regex strings. Fields: see extension/README-adapters.md. softGuard hosts ask before recording; extraHardGuard can only ADD hard blocks (the built-in hard list in guard.js cannot be loosened remotely). ignoreHosts: regexes for sites the extension should never watch (adds to the built-in list). Flags: labelFromTitle (one question per page, named by its title), pageFacts (read question type/difficulty/tags/answer from page text), continueAcrossPages (Next-Next-Next = one session), noSubmitEnd (a Submit button answers one question, it does not end the session), answerRegex (patterns whose first group is the answer letter; a pattern starting with \"Official\" is trusted at once, others need 2 matching votes). answerAttr {sel, attr}: element attribute holding the official answer (first capital A-E). previous: element saying \"Correct/Wrong last time\". mockName: fixed session name. solutions {post, body, strip, skip, max}: explanation posts under the question; their text (minus quoted parts) is saved as the solution. pictureHide: selectors removed from the question picture (toolbars, keyboard hints).",
   "adapters": [
@@ -72,5 +72,8 @@
     "(^|\\.)tcsion\\.com$"
   ],
   "extraHardGuard": [],
-  "ignoreHosts": []
+  "ignoreHosts": [
+    "(^|\\.)chytushar07\\.github\\.io$",
+    "(^|\\.)claudeusercontent\\.com$"
+  ]
 }

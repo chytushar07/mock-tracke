@@ -37,7 +37,8 @@ export class History {
       // questions of one RC passage / DILR set share a setKey so they get labelled together
       setKey: typeof q.passage === 'string' && q.passage.length > 200 ? fnv(q.passage.slice(0, 400)) : null,
       passage: typeof q.passage === 'string' ? q.passage.slice(0, 300) : null,
-      topic: q.topic ?? null, subtopic: q.subtopic ?? null, difficulty: q.difficulty ?? null,
+      topic: q.topic ?? null, subtopic: q.subtopic ?? null, difficulty: q.difficulty ?? null, section: q.section ?? null,
+      title: typeof q.title === 'string' ? q.title.slice(0, 120) : null, tags: Array.isArray(q.tags) ? q.tags.slice(0, 8).map((t) => String(t).slice(0, 40)) : null,
       timeMs: q.timeMs, changes: q.changes, readMs: q.readMs, visits: q.visits,
     }));
     const meta = { ...decoded.meta }; delete meta.strings;
@@ -84,11 +85,43 @@ export class History {
     const sid = decoded.meta?.sid; if (!sid) return 'rejected';
     const old = this.byId.get(sid);
     if (old && !(old.level === 'core' && decoded.level === 'full')) return 'duplicate';
-    const rec = History.compact(decoded);
+    const rec = History.compact(History.tidy({ ...decoded, meta: { ...decoded.meta }, questions: decoded.questions.map((q) => ({ ...q })) }));
     this.byId.set(sid, rec);
     const pend = this.pending.get(sid);
     if (pend) { this.applyReview(rec, pend); this.pending.delete(sid); }
     return old ? 'patched' : 'added';
+  }
+
+  /** Not practice: the tracker's own pages, blank frames, or one or two questions left open with nothing answered. */
+  static isNoise(d) {
+    const m = d.meta || {}; const url = String(d.questions?.[0]?.url || m.url || '');
+    if (/claudeusercontent\.com|chytushar07\.github\.io|^about:|^chrome/i.test(url) || /claudeusercontent\.com/i.test(m.platform || '')) return true;
+    if (m.exam === 'OTHER' && !m.platform) return true;
+    const answered = (d.events || []).some((e) => e.type === 3 || e.type === 5);
+    return !answered && (d.questions || []).length <= 2 && m.endReason !== 'manual';
+  }
+
+  /** Fills what the page did not say clearly: GMAT question type from the title ("… : Sentence Correction (SC)",
+   *  even when cut short) or its tags, the section from its questions, and drops a "passage" that is a forum profile box. */
+  static tidy(rec) {
+    const TYPES = [[/^Sentenc|\(SC\)/, 'Sentence Correction', 'Verbal'], [/^Critical|\(CR\)/, 'Critical Reasoning', 'Verbal'], [/^Reading|\(RC\)/, 'Reading Comprehension', 'Verbal'],
+      [/^Problem|\(PS\)/, 'Problem Solving', 'Quant'], [/^Data Suf|\(DS\)/, 'Data Sufficiency', 'Data Insights'], [/^(Multi-Source|Table Analysis|Graphics|Two-Part)/, 'Data Insights', 'Data Insights']];
+    const SC_TAGS = /^(Modifiers|Parallelism|Idioms\/Diction|Comparisons|Pronouns|Subject Verb Agreement|Verb Tense\/Form|Grammatical\/Rhetorical|Adjectives and Adverbs|Meaning\/Logical Predication|Conjunctions|Clauses|Punctuation)/;
+    const votes = {};
+    for (const q of rec.questions || []) {
+      if (q.passage && /\bKudos:|\bJoined:|\bPosts:|\bExpert\b[\s\S]{0,40}\bGMAT\b/.test(q.passage)) delete q.passage;
+      let sec = null;
+      const suffix = String(q.title || '').split(' : ').pop();
+      const hit = TYPES.find(([re]) => re.test(q.topic || '') ) || (q.title && q.title.includes(' : ') && TYPES.find(([re]) => re.test(suffix)));
+      if (hit) { if (!q.topic || /^\(?(SC|CR|RC|PS|DS)\)?$/.test(q.topic)) q.topic = hit[1]; sec = hit[2]; }
+      else if (!q.topic && (q.tags || []).filter((t) => SC_TAGS.test(t)).length >= 1 && !(q.tags || []).some((t) => /Arithmetic|Algebra|Geometry|Number|Statistics|Probability|Inequal|Exponent|Percent|Rates|Combinations/.test(t))) { q.topic = 'Sentence Correction'; sec = 'Verbal'; }
+      if (sec) { q.section = q.section || sec; votes[sec] = (votes[sec] || 0) + 1; }
+    }
+    if (!rec.meta.section || rec.meta.section === 'na') {
+      const best = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
+      if (best) { rec.meta.section = best[0]; rec.meta.sectionInferred = true; }
+    }
+    return rec;
   }
 
   sessions() { return [...this.byId.values()].sort((a, b) => String(a.meta.startUtc).localeCompare(String(b.meta.startUtc))); }

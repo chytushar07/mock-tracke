@@ -356,8 +356,9 @@ async function finalize(sid, reason, recovered = false) {
       const shots0 = await shotsFor(sid); await dropShots(shots0); await cleanup(sid, seqs); return;
     }
     const spanMs = Math.max(0, ...events.map((e) => e.t || 0));
-    if (!answered && spanMs < 60000 && reason !== 'manual') {
-      log({ kind: 'skip', msg: `Not saved: ${h.meta?.section || 'a page'} was only viewed for ${Math.round(spanMs / 1000)} s with no answer` });
+    // nothing answered: a short look, or one or two questions left open in a tab (re-recorded at every pause), is not practice
+    if (!answered && (spanMs < 60000 || questions.length <= 2) && reason !== 'manual') {
+      log({ kind: 'skip', msg: `Not saved: ${h.meta?.section || h.meta?.url || 'a page'} was ${spanMs < 60000 ? `only viewed for ${Math.round(spanMs / 1000)} s` : `open with ${questions.length} question(s)`} and nothing was answered` });
       const shots = await shotsFor(sid); await dropShots(shots); await cleanup(sid, seqs); return;
     }
     for (const q of questions) { q.fp ??= await fingerprint(q); if (!('final' in q)) q.final = null; }

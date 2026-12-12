@@ -196,6 +196,7 @@ function lazyImg(qid, cls, alt) {
   return im;
 }
 
+const noiseSeen = new Set();
 async function ingestFiles(files) {
   while (busy) await new Promise((r) => setTimeout(r, 200)); // Drive load and folder sync can arrive together: queue, never drop
   busy = true;
@@ -211,9 +212,15 @@ async function ingestFiles(files) {
     const decoded = await Promise.all(batch.map(async (f) => { try { const d = await decode(new Uint8Array(await f.arrayBuffer())); if (d) d._file = f; return d; } catch { return null; } }));
     for (const d of decoded) {
       if (d?.kind === 'question') { // one image per question: the picture is the page screenshot
+        // a skipped question inside a real session is practice: only the tracker's own pages / blank frames are dropped here,
+        // and pictures of sessions left out as a whole are removed below
+        const qu = String(d.qdata.question?.url || d.qdata.meta?.url || '');
+        if (/claudeusercontent\.com|chytushar07\.github\.io|^about:|^chrome/i.test(qu) || (d.qdata.meta?.exam === 'OTHER' && !d.qdata.meta?.platform)) { count.noise = (count.noise || 0) + 1; continue; }
         const qid = d.qdata.qid; if (!qImages.has(qid)) { qImages.set(qid, { url: URL.createObjectURL(d._file), data: d.qdata }); count.qimg = (count.qimg || 0) + 1; }
         continue;
       }
+      // not practice (the tracker's own page, a blank frame, a question left open with nothing answered): left out
+      if (d && d.kind !== 'review' && d.meta?.sid && History.isNoise(d)) { count.noise = (count.noise || 0) + 1; noiseSeen.add(d.meta.sid); continue; }
       const r = H.ingest(d); count[r] = (count[r] || 0) + 1;
       if (d?.level === 'core') count.core++;
       if (d?.kind === 'review') { count.review++; for (const t of d.review?.targets || []) if (H.byId.has(t)) dirty.add(t); }
@@ -223,6 +230,7 @@ async function ingestFiles(files) {
     msg.textContent = `Reading images… ${Math.min(pngs.length, i + 25)} of ${pngs.length}`;
     await new Promise((r) => setTimeout(r, 0));
   }
+  for (const qid of [...qImages.keys()]) if (noiseSeen.has(qid.split(':')[0])) { URL.revokeObjectURL(qImages.get(qid).url); qImages.delete(qid); count.qimg = Math.max(0, (count.qimg || 0) - 1); count.noise = (count.noise || 0) + 1; }
   msg.textContent = `Saving ${dirty.size} section(s)…`;
   try {
     await saveSessions(dirty);
@@ -763,6 +771,7 @@ function renderBank() {
   const by = { newest: (a, b) => String(b.date).localeCompare(String(a.date)) || b.q.i - a.q.i, slowest: (a, b) => b.m.timeMs - a.m.timeMs, changes: (a, b) => (b.m.changes || 0) - (a.m.changes || 0), oldest: (a, b) => String(a.date).localeCompare(String(b.date)) };
   list.sort(by[f.sort] || by.newest);
   const counts = {}; for (const r of list) counts[r.status] = (counts[r.status] || 0) + 1;
+  if (list.length !== rows.length) { const la = list.reduce((a, r) => a + r.attempts.length, 0); $('#bank-count').textContent = `${list.length.toLocaleString()} of ${rows.length.toLocaleString()} question(s) · ${la.toLocaleString()} of ${nAtt.toLocaleString()} attempt(s)`; }
   $('#bank-sum').textContent = list.length ? `${list.length} shown · ` + Object.entries(STATUS).filter(([k]) => counts[k]).map(([k, v]) => `${counts[k]} ${v.toLowerCase()}`).join(' · ') : 'No questions match.';
   const PAGE = 24, pages = Math.max(1, Math.ceil(list.length / PAGE));
   bankState.page = Math.min(bankState.page, pages - 1);

@@ -13,7 +13,8 @@
   const cfg = boot?.config || self.MT_BUNDLED_CONFIG || { adapters: [] };
   let paused = !!boot?.paused; // the owner's on/off switch: while paused nothing starts anywhere
   // sites that are never mock tests (chat apps, docs, mail, code hosting, video): do nothing at all there
-  const IGNORE = [/(^|\.)claude\.ai$/, /(^|\.)anthropic\.com$/, /(^|\.)chatgpt\.com$/, /(^|\.)openai\.com$/, /(^|\.)gemini\.google\.com$/, /(^|\.)docs\.google\.com$/, /(^|\.)mail\.google\.com$/, /(^|\.)github\.com$/, /(^|\.)github\.io$/, /(^|\.)youtube\.com$/, /(^|\.)whatsapp\.com$/, /(^|\.)notion\.so$/, /(^|\.)reddit\.com$/, /(^|\.)outlook\.(live|office)\.com$/];
+  if (!/^https?:$/.test(location.protocol) || !host) return; // about:blank / data: / extension frames: never a test page
+  const IGNORE = [/(^|\.)claudeusercontent\.com$/, /(^|\.)claude\.ai$/, /(^|\.)anthropic\.com$/, /(^|\.)chatgpt\.com$/, /(^|\.)openai\.com$/, /(^|\.)gemini\.google\.com$/, /(^|\.)docs\.google\.com$/, /(^|\.)mail\.google\.com$/, /(^|\.)github\.com$/, /(^|\.)github\.io$/, /(^|\.)youtube\.com$/, /(^|\.)whatsapp\.com$/, /(^|\.)notion\.so$/, /(^|\.)reddit\.com$/, /(^|\.)outlook\.(live|office)\.com$/];
   const ignoredByConfig = (cfg.ignoreHosts || []).some((h) => { try { return new RegExp(h, 'i').test(host); } catch { return false; } });
   if (IGNORE.some((r) => r.test(host)) || ignoredByConfig) return;
   const g = self.MT_GUARD.check(host, navigator.userAgent, cfg);
@@ -146,6 +147,12 @@
       const best = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
       if (best && (src.startsWith('Official') || best[1] >= 2)) { f.answer = best[0]; f.answerSource = src.startsWith('Official') ? 'official' : 'explanations'; break; }
     }
+    if (!f.type) { // GMAT Club puts it in the page title: "… : Sentence Correction (SC)"
+      const m = document.title.match(TYPE_RE);
+      const n = m || (document.title.match(/:\s*(Critical Reasoning|Reading Comprehension|Problem Solving|Data Sufficiency|Sentence Correction)\b/) || [])[1];
+      if (m) { f.type = m[2]; f.topic = m[1]; f.section = TYPE_SECTION[m[2]]; }
+      else if (n) { const code = { 'Critical Reasoning': 'CR', 'Reading Comprehension': 'RC', 'Problem Solving': 'PS', 'Data Sufficiency': 'DS', 'Sentence Correction': 'SC' }[n]; f.type = code; f.topic = n; f.section = TYPE_SECTION[code]; }
+    }
     factsCache = { at: t, v: f }; return f;
   }
   const pageTitle = () => (document.title || '').replace(/\s*[:|\-–]\s*(GMAT Club.*|GMAT Forum.*)$/i, '').trim().slice(0, 80);
@@ -193,8 +200,10 @@
     let best = null, bl = 400;
     for (const e of qa('div, article, section, p, td')) {
       if (scope && (scope.contains(e) || e.contains(scope))) continue;
-      if (!vis(e) || e.children.length > 40) continue;
-      const t = txt(e); if (t.length > bl && t.length < 40000 && !e.querySelector('input[type=radio]')) { best = e; bl = t.length; }
+      if (!vis(e) || e.children.length > 40 || e.closest('nav, aside, header, footer, [role=navigation], [role=complementary]')) continue;
+      const t = txt(e);
+      if (/\bKudos:|\bJoined:|\bPosts:|\bExpert\b[\s\S]{0,40}\bGMAT\b/.test(t.slice(0, 600))) continue; // a forum profile box, not a passage
+      if (t.length > bl && t.length < 40000 && !e.querySelector('input[type=radio]')) { best = e; bl = t.length; }
     }
     return best ? txt(best).slice(0, 30000) : null;
   }
