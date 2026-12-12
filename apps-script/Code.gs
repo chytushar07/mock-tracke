@@ -19,7 +19,7 @@ var PEOPLE = {
 // The same names Mock Tracker gives its files (codec/mtpng.js fileName); anything else is refused.
 var NAME_RULES = [
   /^\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}_\d{6}_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9]{1,8}( \(\d+\))?\.png$/,
-  /^\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}_\d{6}_[^/]+\/(Q[A-Za-z0-9.-]{1,6}(-answer)?( \(\d+\))?\.png|index\.html|links\.txt)$/,
+  /^\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}_\d{6}_[^/]+\/(Q[A-Za-z0-9.-]{1,6}(-answer)?( \(\d+\))?\.png|Q[A-Za-z0-9.-]{1,6}-answer( \(\d+\))?\.jpg|index\.html|links\.txt)$/,
   /^diagnostics\/\d{4}-\d{2}-\d{2}[^/]*\.json$/
 ];
 
@@ -106,7 +106,7 @@ function doPost(e) {
     if (known && known.sha === sha) return out_({ ok: true, result: 'skipped' });
     var parts = path.split('/'), fname = parts.pop(), dir = person;
     parts.forEach(function (p) { dir = folder_(dir, p); });
-    var mime = /\.png$/.test(fname) ? 'image/png' : /\.html$/.test(fname) ? 'text/html' : /\.json$/.test(fname) ? 'application/json' : 'text/plain';
+    var mime = /\.png$/.test(fname) ? 'image/png' : /\.jpg$/.test(fname) ? 'image/jpeg' : /\.html$/.test(fname) ? 'text/html' : /\.json$/.test(fname) ? 'application/json' : 'text/plain';
     var result = 'new';
     if (known && known.id) { // changed: keep the old one in _versions, never overwrite silently
       try {

@@ -157,7 +157,7 @@ async function ingestFiles(files) {
   if (count.review) parts.push(`${count.review} review image(s)`);
   if (count.core) parts.push(`${count.core} read from the backup strip`);
   if (count.rejected) parts.push(`${count.rejected} not Mock Tracker images`);
-  const others = files.length - pngs.length - files.filter((x) => /\.json$/i.test(x.name) || /-answer\.png$/i.test(x.name) || /\.html$/i.test(x.name)).length;
+  const others = files.length - pngs.length - files.filter((x) => /\.json$/i.test(x.name) || /-answer\.(png|jpg)$/i.test(x.name) || /\.html$/i.test(x.name)).length;
   if (others > 0) parts.push(`${others} other file(s) skipped`);
   if (diagnostics.length) parts.push(`${diagnostics.length} problem report(s) found (see Health)`);
   msg.textContent = parts.join(' · ') + '.';

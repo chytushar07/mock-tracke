@@ -20,6 +20,15 @@ async function deviceId() {
   const { deviceId: d } = await store.get('deviceId'); if (d) return d;
   const id = crypto.randomUUID(); await store.set({ deviceId: id }); return id;
 }
+async function asJpeg(blob, quality = 0.82) {
+  try {
+    const bmp = await createImageBitmap(blob);
+    const c = new OffscreenCanvas(bmp.width, bmp.height); const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0);
+    const out = await c.convertToBlob({ type: 'image/jpeg', quality });
+    return out.size && out.size < blob.size ? out : null; // keep the PNG when it is already smaller
+  } catch { return null; }
+}
 function toDataUrl(bytes) {
   let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return 'data:image/png;base64,' + btoa(s);
@@ -186,8 +195,11 @@ async function saveQuestionImages(meta, questions, events) {
       await quietDownload({ url: toDataUrl(bytes), filename, conflictAction: 'uniquify', saveAs: false });
       imgNames.set(q.i, filename.split('/').pop()); n++;
       if (ans) { // the same box after the answer was revealed: a plain picture, shown only behind "Show answer"
-        const aName = filename.replace(/\.png$/, '-answer.png');
-        await quietDownload({ url: toDataUrl(new Uint8Array(await ans.blob.arrayBuffer())), filename: aName, conflictAction: 'uniquify', saveAs: false });
+        // a plain picture, no data inside: JPEG is ~5x smaller than PNG (about half of a year's Drive space)
+        const jpg = await asJpeg(ans.blob);
+        const aName = filename.replace(/\.png$/, jpg ? '-answer.jpg' : '-answer.png');
+        const aBytes = new Uint8Array(await (jpg || ans.blob).arrayBuffer());
+        await quietDownload({ url: jpg ? toDataUrl(aBytes).replace('image/png', 'image/jpeg') : toDataUrl(aBytes), filename: aName, conflictAction: 'uniquify', saveAs: false });
         answerNames.set(q.i, aName.split('/').pop());
       }
     } catch (e) { log({ level: 'warn', kind: 'question', msg: `Question image ${q.label} failed: ${e.message}` }); }

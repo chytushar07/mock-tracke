@@ -203,7 +203,9 @@ test('GMAT Club style: question per page, facts from text, one session, question
   assert.match(html, /open question<\/a>/, 'link to the question shown on every card');
   const linksTxt = fs.readdirSync(downloads).map((f) => fs.readFileSync(path.join(downloads, f), 'utf8')).find((t) => /^Q1\t/.test(t));
   assert.ok(linksTxt && /gc\/q1\.html/.test(linksTxt), 'links.txt saved');
-  assert.match(html, /<details class="answer">[\s\S]*?<img src="Q1-answer\.png"/, 'picture of the revealed answer sits behind "Show answer"');
+  assert.match(html, /<details class="answer">[\s\S]*?<img src="Q1-answer\.jpg"/, 'picture of the revealed answer sits behind "Show answer"');
+  const jpgs = fs.readdirSync(downloads).map((f) => fs.readFileSync(path.join(downloads, f))).filter((b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff);
+  assert.equal(jpgs.length, 1, 'the answer picture is saved as JPEG (smaller; it carries no data)');
   await ctx.close();
 });
 

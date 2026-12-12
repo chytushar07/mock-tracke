@@ -18,6 +18,8 @@ test('names: every Mock Tracker file passes; strangers and system files are told
     for (const label of ['1', '12', 'Q 3/b', '', 'ﾑ']) {
       const q = rel(fileName({ ...m, kind: 'question', label })); assert.ok(isTrackerName(q), q);
       assert.ok(isTrackerName(q.replace(/\.png$/, '-answer.png')), 'answer');
+      assert.ok(isTrackerName(q.replace(/\.png$/, '-answer.jpg')) && isTrackerName(q.replace(/\.png$/, '-answer (1).jpg')), 'answer jpeg');
+      assert.ok(!isTrackerName(q.replace(/\.png$/, '.jpg')), 'question pictures stay PNG (data inside)');
       assert.ok(isTrackerName(q.replace(/\.png$/, ' (1).png')), 'chrome copy');
       const dir = q.slice(0, q.lastIndexOf('/'));
       assert.ok(isTrackerName(dir + '/index.html') && isTrackerName(dir + '/links.txt'));

@@ -2,7 +2,7 @@
 // Paths are relative to the MockTracker folder. Keep in step with apps-script/Code.gs NAME_RULES.
 export const NAME_RULES = [
   /^\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}_\d{6}_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9]{1,8}( \(\d+\))?\.png$/,
-  /^\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}_\d{6}_[^/]+\/(Q[A-Za-z0-9.-]{1,6}(-answer)?( \(\d+\))?\.png|index\.html|links\.txt)$/,
+  /^\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}_\d{6}_[^/]+\/(Q[A-Za-z0-9.-]{1,6}(-answer)?( \(\d+\))?\.png|Q[A-Za-z0-9.-]{1,6}-answer( \(\d+\))?\.jpg|index\.html|links\.txt)$/,
   /^diagnostics\/\d{4}-\d{2}-\d{2}[^/]*\.json$/,
 ];
 // Files Windows/macOS add by themselves: never synced, never complained about.
