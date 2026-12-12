@@ -135,7 +135,8 @@ async function filesFromDrop(dt) {
   return [...dt.files];
 }
 // ---------- whose file is it? MockTracker/<Name>/... is that person's. Files straight in MockTracker/ were made before
-// names were added: the site asks once on each computer whose they are (kept in 'mt-unnamed-owner' on this computer).
+// names were added: they belong to the first person who syncs on this computer (kept in 'mt-unnamed-owner'), so
+// someone else signing in on the same computer later never takes them.
 // Returns the path inside the person's space, or null for someone else's (or not yet decided) file.
 const unnamedOwner = () => { try { return localStorage.getItem('mt-unnamed-owner') || ''; } catch { return ''; } };
 const isUnnamed = (path) => /^(\d{4}|diagnostics)\//.test(path);
@@ -537,11 +538,6 @@ function renderReports() {
     const permitted = async (dir, ask) => (await dir.queryPermission({ mode: 'read' })) === 'granted' || (ask && (await dir.requestPermission({ mode: 'read' })) === 'granted');
     let drive = null, syncing = false, currentDir = null; // currentDir: the folder chosen in this visit
     const skipped = new Set(); // odd files the person chose to skip in this visit
-    for (const b of document.querySelectorAll('#whose [data-owner]')) b.addEventListener('click', () => {
-      try { localStorage.setItem('mt-unnamed-owner', b.dataset.owner); } catch { /* ignore */ }
-      note('info', `Recordings with no name on this computer marked as ${b.dataset.owner}'s`);
-      $('#whose').hidden = true; seen.clear(); syncOnce({ interactive: true });
-    });
     $('#strangerskip').addEventListener('click', () => { for (const li of $('#strangerlist').children) skipped.add(li.textContent); $('#strangers').hidden = true; syncOnce({ interactive: true }); });
     const say = (t) => { $('#syncmsg').textContent = t; };
     async function syncOnce({ interactive = false } = {}) {
@@ -552,9 +548,10 @@ function renderReports() {
         note('info', `Sync (${interactive ? 'by you' : 'automatic'}): reading folder "${dir.name}"`);
         const raw = await readDir(dir);
         const unnamed = PROFILES.some((p) => p.name === dir.name) ? [] : raw.filter((e) => isUnnamed(e.path));
-        $('#whose').hidden = !(unnamed.length && !unnamedOwner());
-        if (unnamed.length && !unnamedOwner()) { $('#whosecount').textContent = String(unnamed.filter((e) => /\.png$/i.test(e.path) && !/\/Q[^/]+\.png$/.test(e.path)).length || unnamed.length); note('warn', `Sync: ${unnamed.length} file(s) have no name on them; asking whose they are`); }
-        else if (unnamed.length) note('info', `Sync: ${unnamed.length} file(s) with no name on them count as ${unnamedOwner()}'s on this computer`);
+        if (unnamed.length && !unnamedOwner()) { // first person to sync here: the older recordings are theirs
+          try { localStorage.setItem('mt-unnamed-owner', PROFILE); } catch { /* ignore */ }
+          note('info', `Sync: ${unnamed.length} older file(s) with no name on them are now ${PROFILE}'s on this computer (first person to sync here)`);
+        } else if (unnamed.length) note('info', `Sync: ${unnamed.length} older file(s) with no name on them are ${unnamedOwner()}'s on this computer${unnamedOwner() === PROFILE ? '' : ', so they are left out'}`);
         const listed = raw.map((e) => ({ ...e, path: ownPath(e.path, dir.name) })).filter((e) => e.path); // only this person's files
         // only files Mock Tracker made: anything else stops the sync with a big warning, until renamed or skipped
         const { ok: all, strangers } = checkNames(listed);

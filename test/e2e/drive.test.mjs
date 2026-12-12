@@ -13,7 +13,7 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   const sec = await encodeSession(session); const d = await decode(sec);
   const q1 = await encodeQuestion({ meta: d.meta, i: 0, question: d.questions[0], metrics: {} }, { w: 50, h: 20, rgb: new Uint8Array(3000).fill(200) });
   const S = '2026/12/2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34';
-  const files = { ['Siddhi/' + S + '.png']: sec, ['Siddhi/' + S + '/Q1.png']: q1, ['Siddhi/' + S + '/links.txt']: Buffer.from('Q1\thttps://x\n'), ['Siddhi/' + S + '/Q1 (1).png']: q1, 'my notes.png': q1, 'desktop.ini': Buffer.from('[x]'), ['Tushar/' + S + '-other.png']: q1, '2026/12/2026-12-01_000000_GMAT_x_y_Quant_aaaa0000.png': q1 }; // Siddhi's folder, plus Tushar's and old-layout files that are not hers
+  const files = { ['Siddhi/' + S + '.png']: sec, ['Siddhi/' + S + '/Q1.png']: q1, ['Siddhi/' + S + '/links.txt']: Buffer.from('Q1\thttps://x\n'), ['Siddhi/' + S + '/Q1 (1).png']: q1, 'my notes.png': q1, 'desktop.ini': Buffer.from('[x]'), ['Tushar/' + S + '-other.png']: q1, '2026/12/2026-12-01_000000_GMAT_x_y_Quant_aaaa0000.png': q1 }; // Siddhi's folder, Tushar's folder (left out), and an older unnamed file (hers: first to sync here)
   const b64 = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, Buffer.from(v).toString('base64')]));
 
   const srv = http.createServer((req, res) => {
@@ -87,7 +87,7 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   await page.click('#syncchange'); // then: choose the folder; a file Mock Tracker did not make stops everything
   await page.waitForSelector('#strangers:not([hidden])', { timeout: 20000 });
   assert.match(await page.textContent('#strangerlist'), /my notes\.png/);
-  assert.equal(await page.isVisible('#whose'), true, 'asks whose the unnamed recording is; her own files are not held up');
+  assert.match(await page.textContent('#actlog'), /older file\(s\) with no name on them are now Siddhi's on this computer/);
   assert.match(await page.textContent('#actlog'), /WARN  Sync stopped: files Mock Tracker did not make: my notes\.png/);
   assert.match(await page.textContent('#actlog'), /Folder "Pictures" refused/);
   assert.doesNotMatch(await page.textContent('#strangerlist'), /desktop\.ini/, 'Windows system files are ignored');
@@ -96,20 +96,20 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   await page.waitForFunction(() => /^Synced/.test(document.querySelector('#syncmsg').textContent), null, { timeout: 20000 });
   assert.equal(await page.textContent('#kpi-sessions'), '1', 'dashboard loaded the section from the folder');
   const m1 = await page.textContent('#syncmsg');
-  assert.match(m1, /3 new · 0 updated · 1 already in Drive/, m1);
+  assert.match(m1, /3 new · 0 updated · 2 already in Drive/, m1);
   assert.deepEqual(uploads.sort(), ['Q1.png', 'links.txt', '2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34.png', 'sync-index.json'].sort(), 'the duplicate copy was not uploaded');
   const folders = [...drive.values()].filter((f) => f.mimeType).map((f) => f.name).sort();
   assert.deepEqual(folders, ['12', '2026', '2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34', 'MockTracker', 'Siddhi'], 'same folder layout in Drive, inside her own folder');
 
   await page.click('#syncnow');
   await page.waitForFunction((prev) => document.querySelector('#syncmsg').textContent !== prev && /^Synced/.test(document.querySelector('#syncmsg').textContent), m1, { timeout: 20000 });
-  assert.match(await page.textContent('#syncmsg'), /0 new · 0 updated · 4 already in Drive/);
+  assert.match(await page.textContent('#syncmsg'), /0 new · 0 updated · 5 already in Drive/);
 
   await page.evaluate(() => { const f = window.__files['Siddhi/2026/12/2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34/links.txt']; f.bytes = new TextEncoder().encode('Q1\thttps://y\n'); f.mtime = 2000; });
   const m2 = await page.textContent('#syncmsg');
   await page.click('#syncnow');
   await page.waitForFunction((prev) => { const t = document.querySelector('#syncmsg').textContent; return t !== prev && /^Synced/.test(t); }, m2, { timeout: 20000 });
-  assert.match(await page.textContent('#syncmsg'), /0 new · 1 updated · 3 already in Drive/);
+  assert.match(await page.textContent('#syncmsg'), /0 new · 1 updated · 4 already in Drive/);
   const linksId = [...drive.values()].find((f) => f.name === 'links.txt').id;
   assert.equal(revisions[linksId], 2, 'changed file kept as a new version');
   assert.equal(await page.isVisible('#drivelink'), true);

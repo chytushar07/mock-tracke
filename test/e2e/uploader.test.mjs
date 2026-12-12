@@ -71,10 +71,7 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   await page.goto('http://127.0.0.1:8768/');
   await page.waitForFunction(() => /Tushar's folder/.test(document.querySelector('#driveconnect').textContent));
   await page.click('#remember');
-  // recordings from before names were added: asked once whose they are
-  await page.waitForSelector('#whose:not([hidden])', { timeout: 20000 });
-  assert.match(await page.textContent('#whose'), /1 recording\(s\)/);
-  await page.click('#whose [data-owner="Tushar"]');
+  // recordings from before names were added belong to the signed-in person (first to sync on this computer)
   await page.waitForFunction(() => /^Synced/.test(document.querySelector('#syncmsg').textContent) && /3 new/.test(document.querySelector('#syncmsg').textContent), null, { timeout: 20000 });
   assert.match(await page.textContent('#syncmsg'), /3 new · 0 updated · 0 already in Drive/);
   const lg = await page.textContent('#actlog');
