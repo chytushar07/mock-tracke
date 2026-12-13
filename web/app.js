@@ -797,6 +797,21 @@ function renderReports() {
   // ---------- laptops: the pulse each extension sends to Drive ----------
   let pulses = [];
   const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} day(s) ago`; };
+  // problems worth a banner: a laptop silent for a day, files waiting over an hour, failed or missing files, sections
+  // kept as "skipped", or an old version. Shown at the top of the page after the Drive load.
+  window.mtLaptopProblems = function laptopProblems(list) {
+    const out = [], newest = list.map((p) => p.data?.version).filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).pop();
+    for (const p of list) {
+      const d = p.data || {}, name = `${d.browser || 'Laptop'} ${p.device.slice(0, 6)}`;
+      if (Date.now() - Date.parse(d.at) > 24 * 3600e3) out.push(`${name} hasn't reported for ${ago(d.at).replace(' ago', '')} (off, offline, or Chrome closed). Recent practice may not be in Drive yet.`);
+      if (d.outbox?.waiting && Date.now() - Date.parse(d.outbox.oldest) > 3600e3) out.push(`${name}: ${d.outbox.waiting} file(s) waiting for Google Drive since ${ago(d.outbox.oldest)}${d.drive?.error ? ` (${d.drive.error})` : ''}.`);
+      if (d.folder?.failed?.length) out.push(`${name}: ${d.folder.failed.length} file(s) failed to save on the laptop (they still go to Drive).`);
+      if (d.folder?.missing?.length) out.push(`${name}: ${d.folder.missing.length} file(s) were deleted or moved out of the MockTracker folder.`);
+      if (d.skippedKept?.length) out.push(`${name}: ${d.skippedKept.length} section(s) kept as "not practice". If that's wrong, use the extension popup → More → Save skipped sections.`);
+      if (newest && d.version && d.version !== newest) out.push(`${name} is on v${d.version} (newest v${newest}): its auto-update may be off.`);
+    }
+    return out;
+  };
   async function checkLaptops() {
     const box = $('#laptops'); box.textContent = '';
     if (!store) { box.append(el('p', 'muted', 'Laptop reports come through Google Drive, which this copy of the page cannot reach.')); return; }
@@ -812,6 +827,15 @@ function renderReports() {
       lap.append(el('div', null, open.length ? `Recording now: ${open.map((o) => `${o.section || 'section'} (last activity ${o.lastActivity ? ago(o.lastActivity) : '?'})`).join(', ')}` : 'No section open'));
       lap.append(el('div', d.outbox?.waiting ? 'bad' : null, d.outbox?.waiting ? `${d.outbox.waiting} file(s) waiting for Google Drive since ${ago(d.outbox.oldest)}${d.drive?.error ? ` · last error: ${d.drive.error}` : ''}` : 'Everything sent to Google Drive'));
       if (d.recentSaves?.length) lap.append(el('div', 'muted', 'Last saved: ' + d.recentSaves.slice(0, 3).map((x) => x.file.slice(0, 40)).join(' · ')));
+      if (d.folder?.files) {
+        const f = d.folder, days = Object.entries(f.byDay || {}).sort().reverse().slice(0, 5).map(([k, v]) => `${k.slice(5)}: ${v}`).join(' · ');
+        lap.append(el('div', 'muted', `Folder ${f.root}: ${f.files} file(s), ${(f.bytes / 1e6).toFixed(1)} MB${days ? ` · by day ${days}` : ''}`));
+        if (f.failed?.length || f.missing?.length) lap.append(el('div', 'bad', `${f.failed?.length || 0} file(s) failed to save, ${f.missing?.length || 0} no longer in the folder (deleted or moved)`));
+        const det = el('details'); det.append(el('summary', 'muted', 'Show the folder\'s files'));
+        const pre = el('pre'); pre.style.cssText = 'white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto';
+        pre.textContent = [...(f.failed || []).map((x) => `FAILED  ${x.path} (${x.error || x.state})`), ...(f.missing || []).map((x) => `MISSING ${x.path}`), ...(f.recent || []).map((x) => `${(x.at || '').slice(0, 16).replace('T', ' ')}  ${String(Math.round(x.size / 1024)).padStart(5)} KB  ${x.path}`)].join('\n');
+        det.append(pre); lap.append(det);
+      }
       const probs = (d.log || []).filter((e) => e.level !== 'info').slice(-5).reverse();
       if (probs.length) { const ul = el('ul'); for (const e of probs) ul.append(el('li', 'bad', `${new Date(e.at).toLocaleString()} · ${e.msg}`)); lap.append(ul); }
       box.append(lap);
@@ -820,6 +844,7 @@ function renderReports() {
     note('info', `Laptops: ${pulses.length} report(s) for ${PROFILE}`);
   }
   $('#pulsego').addEventListener('click', checkLaptops);
+  $('#lapwarnopen').addEventListener('click', () => { const d = $('#settings details'); d.open = true; checkLaptops(); $('#laptopsbox').scrollIntoView({ behavior: 'smooth' }); });
   $('#pulsecopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(JSON.stringify(pulses, null, 1)); $('#pulsecopy').textContent = 'Copied ✓'; } catch { $('#pulsecopy').textContent = 'Could not copy'; } setTimeout(() => { $('#pulsecopy').textContent = 'Copy full report'; }, 2000); });
   $('#settings details').addEventListener('toggle', (e) => { if (e.target.open && !$('#laptops').childElementCount) checkLaptops(); });
   $('#logcopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(actLog.join('\n')); $('#logcopy').textContent = 'Copied ✓'; setTimeout(() => { $('#logcopy').textContent = 'Copy log'; }, 2000); } catch { const r = document.createRange(); r.selectNodeContents($('#actlog')); getSelection().removeAllRanges(); getSelection().addRange(r); } });
@@ -874,6 +899,11 @@ function renderReports() {
         if (lazyPics.size) parts.push(`${lazyPics.size} picture(s) load as you scroll`);
         $('#storemsg').textContent = ''; $('#storemsg').dataset.info = `${PROFILE}'s history comes from Google Drive: ${parts.join(', ')}.`;
         note('info', $('#storemsg').dataset.info); setStatus('Up to date with Google Drive');
+        store.getPulses().then((list) => {
+          const probs = window.mtLaptopProblems ? window.mtLaptopProblems(list) : [];
+          $('#lapwarn').hidden = !probs.length; const ul = $('#lapwarnlist'); ul.textContent = ''; for (const p of probs) ul.append(el('li', null, p));
+          if (probs.length) note('warn', 'Laptops: ' + probs.join(' | '));
+        }).catch(() => { /* older Drive script: no pulses yet */ });
       } catch (e) { setStatus(''); note('error', 'Drive load failed: ' + (e?.message || e)); applyState(local, true); $('#storemsg').textContent = `Google Drive could not be reached (${e.message}). Showing what this browser kept; try reloading.`; }
       $('#prog').hidden = true; render(); return;
     }

@@ -60,6 +60,10 @@ test("extension: chosen person + passcode, recordings go to that person's Drive 
   assert.equal(pulses.length, 1); assert.equal(pulses[0].data.person, 'Siddhi'); assert.equal(pulses[0].data.outbox.waiting, 0);
   assert.ok(pulses[0].data.log.some((e) => /Sent \d+ file/.test(e.msg)), 'recent log included');
   assert.match(pulses[0].data.version, /^\d+\.\d+\.\d+$/);
+  const fl = pulses[0].data.folder;
+  // (the test browser saves under random names; on a laptop the paths read Siddhi/2026/12/…)
+  assert.ok(fl.files >= 1 && fl.recent.length === Math.min(fl.files, 300) && fl.recent.every((x) => x.size > 0 && x.state === 'complete' && x.exists === true), 'folder listing in the pulse: ' + JSON.stringify(fl).slice(0, 300));
+  assert.ok(Array.isArray(fl.missing) && Array.isArray(fl.failed));
   await sw.evaluate(() => self.__mt.sendPulse('again', true));
   assert.equal(gas.files().filter((f) => /\/pulse\//.test(f)).length, 1, 'one file per laptop, overwritten');
   assert.equal(JSON.parse(gas.post(JSON.stringify({ name: 'Tushar', code: '0705', action: 'getPulse' }))).pulses.length, 0, "Tushar can't see Siddhi's pulse");

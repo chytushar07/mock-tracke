@@ -92,10 +92,14 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   assert.match(await page.textContent('#syncmsg'), /0 new · 1 updated · 2 already in Drive/);
   assert.ok(gas.files().some((f) => /^\/MockTracker\/Tushar\/_versions\/index \(v1 \d{4}-\d{2}-\d{2}\)\.html$/.test(f)), gas.files().join('\n'));
   // Settings & help → Laptops shows each laptop's pulse
-  gas.post(JSON.stringify({ name: 'Tushar', code: '0705', action: 'pulse', device: 'dev12345abcd', data: { at: new Date().toISOString(), version: '0.6.6', paused: false, browser: 'Chrome/131', open: [{ status: 'recording', section: 'Verbal', lastActivity: new Date().toISOString() }], outbox: { waiting: 2, oldest: new Date(Date.now() - 600000).toISOString() }, drive: { error: 'Drive answered 503' }, recentSaves: [], log: [{ at: new Date().toISOString(), level: 'warn', kind: 'drive', msg: 'Drive backup waiting' }] } }));
+  gas.post(JSON.stringify({ name: 'Tushar', code: '0705', action: 'pulse', device: 'dev12345abcd', data: { at: new Date().toISOString(), version: '0.6.6', paused: false, browser: 'Chrome/131', open: [{ status: 'recording', section: 'Verbal', lastActivity: new Date().toISOString() }], outbox: { waiting: 2, oldest: new Date(Date.now() - 7200000).toISOString() }, drive: { error: 'Drive answered 503' }, recentSaves: [], log: [{ at: new Date().toISOString(), level: 'warn', kind: 'drive', msg: 'Drive backup waiting' }] } }));
   await page.evaluate(() => { document.querySelector('#settings details').open = true; });
   await page.waitForFunction(() => /Recording now: Verbal/.test(document.querySelector('#laptops').textContent), null, { timeout: 15000 });
   assert.match(await page.textContent('#laptops'), /2 file\(s\) waiting for Google Drive.*Drive answered 503/);
+  // and the page warns at the top, without opening anything
+  await page.reload();
+  await page.waitForSelector('#lapwarn:not([hidden])', { timeout: 20000 });
+  assert.match(await page.textContent('#lapwarn'), /2 file\(s\) waiting for Google Drive since 2 h ago \(Drive answered 503\)/);
   assert.equal(preflights, 0, 'simple requests only'); assert.equal(googleSignIn, 0, 'nobody signs in to Google');
   assert.equal(await page.isVisible('#drivelink'), true);
   // reload on the laptop: everything is read from the folder, nothing downloaded from Drive
@@ -177,4 +181,17 @@ test('Drive script: the old single log moves into monthly logs; a device gets on
   assert.equal(st2.scores.find((x) => x.id === 'a').total, 645, 'an older edit does not win');
   assert.equal(st2.scores.find((x) => x.id === 'b').deleted, true);
   assert.equal(st2.target.value, 755); assert.equal(st2.labels.length, 2);
+});
+
+test('Drive script: general documents (docPut/docGet/docList) and extra/ files, so new features need no redeploy', () => {
+  const gas = fakeAppsScript();
+  const call = (o) => JSON.parse(gas.post(JSON.stringify({ name: 'Tushar', code: '0705', ...o })));
+  assert.equal(call({ action: 'docPut', key: 'recovered-2026-12', doc: { n: 9 } }).ok, true);
+  assert.deepEqual(call({ action: 'docGet', key: 'recovered-2026-12' }).doc, { n: 9 });
+  assert.deepEqual(call({ action: 'docList', prefix: 'recovered' }).keys, ['recovered-2026-12']);
+  assert.equal(JSON.parse(gas.post(JSON.stringify({ name: 'Siddhi', code: '0507', action: 'docGet', key: 'recovered-2026-12' }))).doc, null, 'per person');
+  const r = call({ action: 'put', files: [{ path: 'extra/notes/2026-12-13 plan.txt', data: Buffer.from('hi').toString('base64') }, { path: 'extra/../x.txt', data: '' }] });
+  assert.equal(r.results['extra/notes/2026-12-13 plan.txt'].result, 'new'); assert.match(r.results['extra/../x.txt'].error, /not a Mock Tracker file name/);
+  assert.equal(JSON.parse(gas.post('{}' )).ok, false);
+  assert.match(gas.post(''), /bad request/);
 });

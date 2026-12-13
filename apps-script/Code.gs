@@ -14,7 +14,7 @@
  * NOTE: name + passcode keep friends' files apart; they are not strong security.
  */
 var ROOT = 'MockTracker';
-var VERSION = 3;
+var VERSION = 4;
 // SHA-256 of "mocktracker:<name lowercase>:<passcode>", the same as web/profiles.js
 var PEOPLE = {
   Siddhi: 'ac102e70607509cec8dcf3f99b304b3f8be96860b087686b7e254d89e82f3685',
@@ -24,7 +24,8 @@ var PEOPLE = {
 var NAME_RULES = [
   /^\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}_\d{6}_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9]{1,8}( \(\d+\))?\.png$/,
   /^\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}_\d{6}_[^/]+\/(Q[A-Za-z0-9.-]{1,6}(-answer)?( \(\d+\))?\.png|Q[A-Za-z0-9.-]{1,6}-answer( \(\d+\))?\.jpg|index\.html|links\.txt)$/,
-  /^diagnostics\/\d{4}-\d{2}-\d{2}[^/]*\.json$/
+  /^diagnostics\/\d{4}-\d{2}-\d{2}[^/]*\.json$/,
+  /^extra\/[A-Za-z0-9][A-Za-z0-9_.-]{0,59}(\/[A-Za-z0-9][A-Za-z0-9_. ()-]{0,99}){1,3}\.(png|jpg|json|html|txt)$/
 ];
 
 function hex_(bytes) { return bytes.map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join(''); }
@@ -158,6 +159,19 @@ function doPost(e) {
         var pd = folder_(person, 'pulse'), all = [], it2 = pd.getFiles();
         while (it2.hasNext()) { var pf = it2.next(); try { all.push({ device: pf.getName().replace(/\.json$/, ''), updated: pf.getLastUpdated ? pf.getLastUpdated().toISOString() : null, data: JSON.parse(pf.getBlob().getDataAsString()) }); } catch (x) { /* unreadable */ } }
         return out_({ ok: true, pulses: all });
+      }
+      case 'docPut': case 'docGet': case 'docList': {
+        var dd = folder_(person, 'data'), key = String(req.key || req.prefix || '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 80);
+        if (req.action === 'docList') {
+          var names = [], di = dd.getFiles(); while (di.hasNext()) { var dn = di.next().getName().replace(/\.json$/, ''); if (!key || dn.indexOf(key) === 0) names.push(dn); }
+          return out_({ ok: true, keys: names.sort() });
+        }
+        if (!key) return out_({ ok: false, error: 'missing key' });
+        var dj = readJson_(dd, key + '.json', null);
+        if (req.action === 'docGet') return out_({ ok: true, doc: dj.data });
+        var dt = JSON.stringify(req.doc === undefined ? null : req.doc); if (dt.length > 2000000) return out_({ ok: false, error: 'document too large' });
+        dj.data = req.doc; writeJson_(dd, dj, key + '.json');
+        return out_({ ok: true });
       }
       case 'getState': return out_({ ok: true, state: readJson_(person, 'dashboard-state.json', null).data });
       case 'putState': { // merge, so two devices never wipe each other's labels or reports

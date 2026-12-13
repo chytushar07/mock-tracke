@@ -131,8 +131,28 @@ async function pulseData(reason) {
     outbox: { waiting: ob.length, bytes: ob.reduce((a, x) => a + (x.size || 0), 0), oldest: ob.length ? new Date(Math.min(...ob.map((x) => x.at))).toISOString() : null },
     drive: driveLast || null,
     recentSaves: idx.slice(-15).reverse().map((x) => ({ file: String(x.file || '').split('/').pop(), started: x.startUtc })),
+    folder: await folderListing(),
     log: L.slice(-200).map((e) => ({ at: e.at, level: e.level || 'info', kind: e.kind || '', msg: String(e.msg || '').slice(0, 300) })),
   };
+}
+// what is in this laptop's MockTracker folder, as Chrome's download records know it (files Mock Tracker saved):
+// path inside MockTracker, size, time, finished or failed, and whether the file is still on disk
+async function folderListing() {
+  try {
+    const dl = (await chrome.downloads.search({ orderBy: ['-startTime'], limit: 20000 })).filter((d) => d.byExtensionId === chrome.runtime.id);
+    if (!dl.length) return { files: 0 };
+    const rel = (f) => (/[\\/]MockTracker[\\/]/.test(f) ? f.replace(/^.*?[\\/]MockTracker[\\/]/, '') : f.split(/[\\/]/).pop()).replace(/\\/g, '/');
+    const withRoot = dl.find((d) => /[\\/]MockTracker[\\/]/.test(d.filename));
+    const root = withRoot ? withRoot.filename.replace(/([\\/]MockTracker)[\\/].*$/, '$1') : (dl[0].filename.replace(/[\\/][^\\/]*$/, '') || '?');
+    const byDay = {}; for (const d of dl) { const k = (d.startTime || '').slice(0, 10); byDay[k] = (byDay[k] || 0) + 1; }
+    const item = (d) => ({ path: rel(d.filename), size: d.fileSize || d.totalBytes || 0, at: d.startTime, state: d.state, exists: d.exists, error: d.error || undefined });
+    return {
+      root, files: dl.length, bytes: dl.reduce((a, d) => a + (d.fileSize || 0), 0), byDay,
+      failed: dl.filter((d) => d.state === 'interrupted').slice(0, 200).map(item),
+      missing: dl.filter((d) => d.state === 'complete' && d.exists === false).slice(0, 500).map(item),
+      recent: dl.slice(0, 300).map(item),
+    };
+  } catch (e) { return { error: e.message }; }
 }
 let lastPulseAt = 0;
 async function sendPulse(reason = 'now', force = false) {
@@ -593,7 +613,8 @@ async function resume(msg, tabId) {
     const chunks = await store.get(h.seqs.map((s) => `c:${h.sid}:${s}`));
     const stringsCount = Object.values(chunks).reduce((n, c) => n + (c?.strings?.length || 0), 0);
     const idx = {}; for (const c of Object.values(chunks)) for (const q of c?.questions || []) if (q?.key != null) idx[q.key] = q.i;
-    return { sid: h.sid, t0: Date.parse(h.meta.startUtc), nextSeq: Math.max(-1, ...h.seqs) + 1, stringsCount, meta: h.meta, section: h.meta.section, idx };
+    const answeredQs = new Set(); for (const c of Object.values(chunks)) for (const e of c?.events || []) if (e.type === 3 || e.type === 5) answeredQs.add(e.q);
+    return { sid: h.sid, t0: Date.parse(h.meta.startUtc), nextSeq: Math.max(-1, ...h.seqs) + 1, stringsCount, meta: h.meta, section: h.meta.section, idx, answered: answeredQs.size, wallStart: h.created || Date.parse(h.meta.startUtc) };
   }
   return { sid: null };
 }
@@ -651,4 +672,4 @@ async function setPaused(v) {
 chrome.commands.onCommand.addListener(async (cmd) => { if (cmd === 'toggle-recording') setPaused(!(await isPaused())); });
 isPaused().then((p) => p && chrome.action.setBadgeText({ text: 'II' }).catch(() => {}));
 // test hook (used by the automated end-to-end tests only)
-self.__mt = { sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies, setPaused, isPaused, driveSetup, flushOutbox, outboxAll, driveStatus, sendPulse, pulseData, saveSkipped };
+self.__mt = { sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies, setPaused, isPaused, driveSetup, flushOutbox, outboxAll, driveStatus, sendPulse, pulseData, saveSkipped, folderListing };

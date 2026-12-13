@@ -13,14 +13,14 @@ const weekKey = (iso) => {
   return `${t.getUTCFullYear()}-W${String(Math.ceil(((t - y0) / 864e5 + 1) / 7)).padStart(2, '0')}`;
 };
 const bump = (o, k, init) => (o[k] ??= init());
-const stat = () => ({ n: 0, attempted: 0, judged: 0, correct: 0, timeMs: 0, changes: 0, patterns: {} });
+const stat = () => ({ n: 0, tn: 0, attempted: 0, judged: 0, correct: 0, timeMs: 0, changes: 0, patterns: {} });
 function add(s, r) {
-  s.n++; s.timeMs += r.timeMs || 0; s.changes += r.changes || 0;
+  s.n++; if (!r.noTiming) { s.tn++; s.timeMs += r.timeMs || 0; s.changes += r.changes || 0; } // recovered attempts have no timing
   if (!isEmpty(r.final)) s.attempted++;
   if (r.correct !== null && r.correct !== undefined) { s.judged++; if (r.correct) s.correct++; }
   for (const p of r.patterns || []) s.patterns[p] = (s.patterns[p] || 0) + 1;
 }
-const finish = (s) => ({ n: s.n, attempted: s.attempted, judged: s.judged, correct: s.correct, accuracy: s.judged ? +(s.correct / s.judged).toFixed(3) : null, avgTimeS: s.n ? Math.round(s.timeMs / s.n / 1000) : 0, changesPerQ: s.n ? +(s.changes / s.n).toFixed(2) : 0, patterns: s.patterns });
+const finish = (s) => ({ n: s.n, attempted: s.attempted, judged: s.judged, correct: s.correct, accuracy: s.judged ? +(s.correct / s.judged).toFixed(3) : null, avgTimeS: s.tn ? Math.round(s.timeMs / s.tn / 1000) : 0, changesPerQ: s.tn ? +(s.changes / s.tn).toFixed(2) : 0, patterns: s.patterns });
 
 export class History {
   constructor() { this.byId = new Map(); this.labels = new Map(); this.pending = new Map(); this.reports = []; this.verdicts = new Map(); this.scores = []; this.target = null; }
@@ -39,7 +39,7 @@ export class History {
       passage: typeof q.passage === 'string' ? q.passage.slice(0, 300) : null,
       topic: q.topic ?? null, subtopic: q.subtopic ?? null, difficulty: q.difficulty ?? null, section: q.section ?? null,
       title: typeof q.title === 'string' ? q.title.slice(0, 120) : null, tags: Array.isArray(q.tags) ? q.tags.slice(0, 8).map((t) => String(t).slice(0, 40)) : null,
-      timeMs: q.timeMs, changes: q.changes, readMs: q.readMs, visits: q.visits,
+      timeMs: q.timeMs, changes: q.changes, readMs: q.readMs, visits: q.visits, noTiming: q.noTiming || undefined,
     }));
     const meta = { ...decoded.meta }; delete meta.strings;
     const rec = { sid: meta.sid, meta, level: decoded.level, questions: qs, metrics, strings: decoded.meta?.strings || [], events: decoded.level === 'full' ? decoded.events : [] };
@@ -94,7 +94,9 @@ export class History {
 
   /** Not practice: the tracker's own pages, blank frames, or one or two questions left open with nothing answered. */
   static isNoise(d) {
-    const m = d.meta || {}; const url = String(d.questions?.[0]?.url || m.url || '');
+    const m = d.meta || {};
+    if (m.recoveredFrom) return false; // recovered from GMAT Club's error log: no events by nature
+    const url = String(d.questions?.[0]?.url || m.url || '');
     if (/claudeusercontent\.com|chytushar07\.github\.io|^about:|^chrome/i.test(url) || /claudeusercontent\.com/i.test(m.platform || '')) return true;
     if (m.exam === 'OTHER' && !m.platform) return true;
     const answered = (d.events || []).some((e) => e.type === 3 || e.type === 5);
@@ -183,7 +185,9 @@ export class History {
       for (const m of rec.metrics) {
         const q = rec.questions.find((x) => x.i === m.i) || {};
         const disputed = this.isDisputed(q);
-        yield { rec, q, m: disputed ? { ...m, correct: null, patterns: m.patterns.filter((p) => p !== 'second_guess' && p !== 'rush') } : m, disputed, ...this.labelOf(q) };
+        let mm = disputed ? { ...m, correct: null, patterns: m.patterns.filter((p) => p !== 'second_guess' && p !== 'rush') } : m;
+        if (q.noTiming) mm = { ...mm, noTiming: true, patterns: [] }; // recovered from GMAT Club's error log: right/wrong only, no time patterns
+        yield { rec, q, m: mm, disputed, ...this.labelOf(q) };
       }
     }
   }

@@ -57,6 +57,7 @@ export function causes(rows) {
 }
 
 export function timing(rows) {
+  rows = rows.filter((r) => !r.m?.noTiming); // recovered attempts (GMAT Club error log) have no timing
   const by = {};
   for (const r of rows) (by[r.key] ??= []).push(r);
   const out = {};

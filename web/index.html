@@ -73,6 +73,10 @@ img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transp
     <ul id="strangerlist" style="margin:6px 0 10px 18px;font-family:monospace;font-size:14px;max-height:180px;overflow:auto"></ul>
     <button type="button" id="strangerskip" style="background:#fff;color:var(--wrong);font-weight:700">Skip these files and sync the rest</button>
   </div>
+  <div id="lapwarn" hidden role="status" style="background:#fff4e5;color:#5a3a00;border:1px solid #f0b35a;border-radius:12px;padding:12px 16px;margin:0 0 12px;font-size:15px">
+    <b>Something needs attention on a laptop</b><ul id="lapwarnlist" style="margin:6px 0 6px 18px;padding:0"></ul>
+    <button type="button" id="lapwarnopen" style="font-weight:600">Open Laptops</button>
+  </div>
   <div class="databar">
     <div class="status"><b>Your recordings</b><span id="syncmsg" class="muted" aria-live="polite"></span><span id="progmsg" class="muted" aria-live="polite"></span><span id="labelmsg" class="muted" aria-live="polite"></span><span id="storemsg" class="err"></span></div>
     <div class="actions">

@@ -1,0 +1,34 @@
+# Browser tests: the real extension in Chrome for Testing against the fake mock sites, the website, and the real
+# Drive script (apps-script/Code.gs) on a fake Drive. Runs on every push and pull request, one test file at a time
+# (they slow each other down when run together). Branded Google Chrome can't load an unpacked extension, so
+# Chrome for Testing is installed and linked where the tests expect it.
+name: Browser tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Chrome for Testing + Playwright (paths the tests use)
+        run: |
+          npx --yes @puppeteer/browsers@2 install chrome@stable --path "$HOME/cft" | tee cft.txt
+          CHROME="$(tail -n1 cft.txt | awk '{print $2}')"
+          sudo ln -sf "$CHROME" /usr/bin/google-chrome
+          /usr/bin/google-chrome --version
+          sudo mkdir -p /opt/npm-tools && sudo chown "$USER" /opt/npm-tools
+          npm --prefix /opt/npm-tools install --no-save playwright@1.63.0
+          npx --prefix /opt/npm-tools playwright install-deps chromium
+      - run: node scripts/sync-codec.mjs
+      - name: Website
+        run: for f in web uploader drive; do node --test --test-reporter=spec "test/e2e/$f.test.mjs"; done
+      - name: Extension (basics, site settings, Drive, internet drop, Data Insights, progress saves)
+        run: for f in e2e sites ext-drive offline di checkpoint; do node --test --test-reporter=spec "test/e2e/$f.test.mjs"; done
+      - name: Extension (v0.2+ features, about 10 minutes)
+        run: node --test --test-reporter=spec test/e2e/e2e-v2.test.mjs

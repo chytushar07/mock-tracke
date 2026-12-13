@@ -226,6 +226,7 @@
   const now = () => Date.now() + (testHost ? Number(document.documentElement.dataset.mtClockShift || 0) : 0);
   function T() { const t = Math.max(S.lastT, now() - S.t0); S.lastT = t; return t; }
   function push(type, q, arg) { if (!S) return; S.buf.events.push({ t: T(), type, q: q ?? -1, arg: arg ?? null }); S.lastEvent = now(); }
+  const CHECKPOINT_ANSWERS = 15, CHECKPOINT_MS = 30 * 60 * 1000;
   function qIndex(label) {
     const key = label.num != null ? 'n' + label.num : 't' + label.text;
     if (!S.idx.has(key)) S.idx.set(key, label.num != null ? label.num - 1 : 1000 + [...S.idx.keys()].filter((k) => k[0] === 't').length);
@@ -242,7 +243,7 @@
     starting = false; if (S) return;
     if (r?.sid && endedSids.has(r.sid)) r = null; // never resume a section this page already ended
     const sid = r?.sid || uuid();
-    S = { sid, t0: r?.t0 ?? now(), lastT: 0, seq: r?.nextSeq ?? 0, section: r?.section || section, cur: null, curLabel: null, sel: new Map(), tita: new Map(), marked: new Map(), idx: new Map(), qs: new Map(), dirty: new Set(), strings: [], newStrings: [], submitAt: null, noLabelSince: null, lastEvent: now(), hover: null, lastCursor: 0, lastScroll: 0,
+    S = { sid, answeredBefore: r?.answered || 0, wallStart: r?.wallStart ?? Date.now(), t0: r?.t0 ?? now(), lastT: 0, seq: r?.nextSeq ?? 0, section: r?.section || section, cur: null, curLabel: null, sel: new Map(), tita: new Map(), marked: new Map(), idx: new Map(), qs: new Map(), dirty: new Set(), strings: [], newStrings: [], submitAt: null, noLabelSince: null, lastEvent: now(), hover: null, lastCursor: 0, lastScroll: 0,
       buf: { events: [], cursor: [] },
       meta: r?.meta || { sid, exam: inferExam(section), platform: host, mock: AD.mockName || (AD.mock ? txt(q1(AD.mock)) : '') || document.title.slice(0, 80), section, startUtc: new Date(now()).toISOString(), tzOffsetMin: -new Date().getTimezoneOffset(), adapter: AD.id, url } };
     S.meta.diag = { cfg: cfg.version ?? null, frame: IS_TOP ? 'top' : 'child', tickErrors: 0, resumed: (S.meta.diag?.resumed || 0) + (r?.sid ? 1 : 0) };
@@ -260,7 +261,7 @@
     await flush(false, s);
     for (const m of s.retry || []) await send(m);
     await send({ type: 'end', sid: s.sid, reason });
-    ui.toast(`${reason === 'paused' ? 'Paused · ' : ''}Section saved · ${s.section || 'section'} · ${s.qs.size} question${s.qs.size === 1 ? '' : 's'}`, 'ok');
+    ui.toast(`${reason === 'paused' ? 'Paused · ' : reason === 'checkpoint' ? 'Progress saved · carrying on · ' : ''}Section saved · ${s.section || 'section'} · ${s.qs.size} question${s.qs.size === 1 ? '' : 's'}`, 'ok');
   }
   async function flush(first, s = S) {
     if (!s) return;
@@ -485,6 +486,12 @@
     }
     S.noLabelSince = null;
     if (st.label.text !== S.curLabel || S.cur === null) {
+      // long runs (GMAT Club Next-Next-Next): save progress every CHECKPOINT_ANSWERS answers or CHECKPOINT_MS, when moving
+      // on to a question this section hasn't seen, and carry on in a new section, so the dashboard is never far behind
+      const key = st.label.num != null ? 'n' + st.label.num : 't' + st.label.text;
+      const answered = (S.answeredBefore || 0) + [...S.sel.values()].filter((v) => v !== -1).length + [...S.tita.values()].filter((v) => v).length; // before this page + on it
+      const maxAns = cfg?.checkpointAnswers || CHECKPOINT_ANSWERS, maxMs = (cfg?.checkpointMinutes || 0) * 60000 || CHECKPOINT_MS;
+      if (!S.idx.has(key) && (S.qs.size || S.answeredBefore) && (answered >= maxAns || Date.now() - (S.wallStart || Date.now()) >= maxMs)) { end('checkpoint'); return; }
       if (S.cur !== null) push(EV.Q_LEAVE, S.cur);
       enterQuestion(st);
     }

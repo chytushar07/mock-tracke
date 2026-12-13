@@ -4,6 +4,7 @@ export const NAME_RULES = [
   /^\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}_\d{6}_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9.-]+_[A-Za-z0-9]{1,8}( \(\d+\))?\.png$/,
   /^\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}_\d{6}_[^/]+\/(Q[A-Za-z0-9.-]{1,6}(-answer)?( \(\d+\))?\.png|Q[A-Za-z0-9.-]{1,6}-answer( \(\d+\))?\.jpg|index\.html|links\.txt)$/,
   /^diagnostics\/\d{4}-\d{2}-\d{2}[^/]*\.json$/,
+  /^extra\/[A-Za-z0-9][A-Za-z0-9_.-]{0,59}(\/[A-Za-z0-9][A-Za-z0-9_. ()-]{0,99}){1,3}\.(png|jpg|json|html|txt)$/,
 ];
 // Files Windows/macOS add by themselves: never synced, never complained about.
 const SYSTEM = /(^|\/)(desktop\.ini|Thumbs\.db|\.DS_Store|~\$[^/]*|[^/]*\.crdownload|[^/]*\.tmp)$/i;

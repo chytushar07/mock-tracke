@@ -1,6 +1,6 @@
 # Mock Tracker: the hand-off (single source of truth)
 
-Last updated: 2026-12-13 · Extension **v0.6.6** (self-updating) · Drive script **v3** · Site settings (`adapters.json`) **v8** · 184 module tests + 28 browser tests passing.
+Last updated: 2026-12-13 · Extension **v0.6.7** (self-updating) · Drive script **v4** · Site settings (`adapters.json`) **v8** · 184 module tests + 28 browser tests passing.
 
 This document explains **what the product is, how every piece works, every decision taken and why, where everything lives, how to get access to all of it (§12), and how to operate, change and debug it**. It is the first thing to read. `AGENTS.md` is the dated, per-change log (append to it with every commit). `SPEC.md` is the format contract. This file ties them together.
 
@@ -173,6 +173,10 @@ About 133 KB per question with PNG answer pictures. With JPEG answer pictures it
 
 **Pulse (v0.6.6):** every 5 minutes, after each save and on Pause/Start, the laptop writes `MockTracker/<Name>/pulse/<device>.json` through the Drive script: version, on/paused, open and kept-skipped sections, files waiting, last Drive error, recent saves, last 200 log lines. Read it with the script's `getPulse`, or on the website under Settings & help → Laptops. A laptop that stops pulsing is off, offline, or Chrome is closed.
 
+**Folder listing (v0.6.7):** each pulse also lists the laptop's MockTracker folder as Chrome's download records know it: every file the extension saved, with size, time, finished/failed, and whether it's still on disk (failed and missing files listed separately).
+
+**Progress saves (v0.6.7):** in a long run, after 15 answered questions or 30 minutes (site settings `checkpointAnswers`, `checkpointMinutes`), the section is saved when moving to a new question and recording carries on in a new section (`endReason: checkpoint`).
+
 **Internet drops:** a section cut off by a dropped connection is saved as soon as the page comes back, and Pause saves every open section.
 
 **Logs:** `chrome.storage.local.log` (last 500 entries). The popup shows recent ones, and "Copy full log" copies everything with the version and outbox state.
@@ -191,6 +195,7 @@ A Google Apps Script web app that **runs as the owner** ("Execute as: Me", "Who 
 | `get {paths}` | Returns files as base64, up to ~20 MB per call. Files deleted by hand are reported as `gone` and forgotten. |
 | `getState` / `putState` | `dashboard-state.json`: topic labels, answer-key verdicts, reports. **Merged**, never overwritten, so two devices can't wipe each other. |
 | `upload` / bare `{path,…}` | v1 compatibility (one file per request). |
+| `docPut {key, doc}` / `docGet {key}` / `docList {prefix}` | General JSON documents in `MockTracker/<Name>/data/<key>.json`, plus an `extra/…` file area for put/get, so new features never need a redeploy (v4). |
 | `pulse {device, data}` / `getPulse` | A laptop's status file `pulse/<device>.json`, overwritten each time (no versions, not in the log) / all of a person's pulses. |
 | `GET` | `{ok:true, app:'mock-tracker-uploader', v:3}` (health check). |
 
@@ -311,7 +316,10 @@ Download `MockTracker/<Name>` from Drive as a zip, unzip it, and run `node scrip
 
 Claude can also read a person's Drive through the script (`list`/`get` with that person's name + passcode). That's how the 2026-12-12 audit was done.
 
-### 7.4 Debugging an upload problem
+### 7.4 Recovering attempts the extension missed
+From GMAT Club's Error Log (the signed-in account's attempts: question, category, difficulty, right/wrong, date): put the rows in a JSON file and run `node scripts/recover-gmatclub.mjs rows.json <Name> --upload <script URL> <passcode>`. Each day and section becomes one recovered section (no timing; counted in accuracy, not in time averages). Running it twice changes nothing.
+
+### 7.5 Debugging an upload problem
 1. Website → Settings & help → Activity log → **Copy log**.
 2. Extension popup → More → **Copy full log**.
 3. A GET to the script URL should return `v:2`.
@@ -324,7 +332,7 @@ Claude can also read a person's Drive through the script (`list`/`get` with that
   - `diagnostic` issues → it may only change `adapters.json` (+ fixtures, logs) on `main`, after every test passes
   - `feature`/`bug` issues → it works on branch `auto/issue-<n>` and never merges to `main`
   - it logs to `docs/FIXER-LOG.md`
-- **CI:** `.github/workflows/tests.yml` (module tests + the codec copy check). `release.yml` (version bump → tests → zip → GitHub Release → store upload when secrets exist; see `docs/STORE.md`).
+- **CI:** `.github/workflows/tests.yml` (module tests + the codec copy check) and `browser-tests.yml` (every browser test file, one at a time, in Chrome for Testing). `release.yml` (version bump → tests → zip → GitHub Release → store upload when secrets exist; see `docs/STORE.md`).
 - **Site settings** reach installed extensions within a day (the daily fetch from GitHub raw).
 
 ---
@@ -376,7 +384,7 @@ Claude can also read a person's Drive through the script (`list`/`get` with that
 
 **Open items:**
 - **Extension auto-update:** chosen: GitHub Release + PowerShell pull + self-reload (SPEC §8.2), for speed (no store review). Confirmed on the owner's laptop 2026-12-12.
-- Siddhi's laptop needs v0.6.2 and Drive backup switched on in her popup (Siddhi + passcode).
+- The website shows a banner when a laptop's pulse shows a problem (silent for a day, files waiting, failed or missing files, kept-skipped sections, older version).
 - Tushar's Drive still holds 5 junk recordings uploaded by mistake on 2026-12-12 (`…013521_OTHER…`, `…013521_GMAT…`, `…013519_GMAT…`, `…012908_GMAT…`, `…021205_REVIEW…`). Move them to the bin in Drive; keep `…021104…` and `…021140…`.
 - Consider: a compact data pack for brand-new devices (worth it after about 6 months of data); a CAT adapter; calculator/scratchpad events.
 
