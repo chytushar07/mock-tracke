@@ -107,7 +107,7 @@
   }
   // facts a page states in plain text (GMAT Club style): question type, difficulty, tags, official answer
   let factsCache = { at: 0, v: null };
-  const TYPE_RE = /(Critical Reasoning|Reading Comprehension|Problem Solving|Data Sufficiency|Sentence Correction|Multi-Source Reasoning|Table Analysis|Graphics Interpretation|Two-Part Analysis|Graphs and Tables)\s*\((CR|RC|PS|DS|SC|MSR|TA|GI|TPA|G&T)\)/;
+  const TYPE_RE = /(Critical Reasoning|Reading Comprehension|Problem Solving|Data Sufficiency|Sentence Correction|Multi-Source Reasoning|Table Analysis|Graphics Interpretation|Two-Part Analysis|Graphs and Tables)\s*\((CR|RC|PS|DS|SC|MSR|TA|GI|TPA|G&T)\)/i; // GMAT Club writes "Two-part Analysis (TPA)"
   const TYPE_SECTION = { CR: 'Verbal', RC: 'Verbal', SC: 'Verbal', PS: 'Quant', DS: 'Data Insights', MSR: 'Data Insights', TA: 'Data Insights', GI: 'Data Insights', TPA: 'Data Insights', 'G&T': 'Data Insights' };
   const DIFF_RE = /\b(\d{3}\+?(?:\s*-\s*\d{3})?|Sub\s*\d{3})\s*\((Hard|Medium|Easy)\)/i;
   function pageFacts() {
@@ -119,13 +119,17 @@
       const w = document.createTreeWalker(r === document ? (document.body || document.documentElement) : r, NodeFilter.SHOW_TEXT); let n;
       while ((n = w.nextNode()) && k++ < 20000) {
         const v = n.nodeValue; if (!v || v.length > 200) continue;
-        if (!f.type) { const m = v.match(TYPE_RE); if (m) { f.type = m[2]; f.topic = m[1]; f.section = TYPE_SECTION[m[2]]; } }
+        if (!f.type) { const m = v.match(TYPE_RE); if (m) { f.type = m[2].toUpperCase(); f.topic = m[1]; f.section = TYPE_SECTION[m[2].toUpperCase()]; } }
         if (!f.difficulty) { const m = v.match(DIFF_RE); if (m) { f.difficulty = m[2].toLowerCase(); f.level = m[1].replace(/\s+/g, ''); const box = n.parentElement?.parentElement; const tags = txt(box).split(/[|\n]/).map((x) => x.trim()).filter((x) => x && !DIFF_RE.test(x) && x.length < 40); f.tags = tags.slice(0, 6); f.subtopic = tags[0] || null; } }
       }
     }
     if (AD.answerAttr) { // e.g. GMAT Club: <div class="gc-q-item" data-official='{"1":{"s1":"B"}}'>
       const v = q1(AD.answerAttr.sel)?.getAttribute(AD.answerAttr.attr) || '';
-      let parts = null; try { const j = JSON.parse(v); const first = j && Object.values(j)[0]; if (first && typeof first === 'object') parts = Object.keys(first).sort((a, b) => +a.slice(1) - +b.slice(1)).map((k) => String(first[k])); } catch { /* not JSON */ }
+      let parts = null; try {
+        const j = JSON.parse(v); const join = (o) => Object.keys(o).sort((a, b) => +a.slice(1) - +b.slice(1)).map((k) => String(o[k]));
+        if (j && typeof j === 'object') { f.answers = {}; for (const [n, o] of Object.entries(j)) if (o && typeof o === 'object') f.answers[n] = join(o).join(','); } // each question in the box (MSR has several)
+        const first = j && Object.values(j)[0]; if (first && typeof first === 'object') parts = join(first);
+      } catch { /* not JSON */ }
       if (parts && parts.length > 1) { f.answer = parts.join(','); f.answerSource = 'official'; } // Data Insights: one letter per part, e.g. "D,E"
       else { const m = v.match(/"([A-E])"/) || v.match(/\b([A-E])\b/); if (m) { f.answer = m[1]; f.answerSource = 'official'; } }
     }
@@ -150,9 +154,9 @@
     }
     if (!f.type) { // GMAT Club puts it in the page title: "… : Sentence Correction (SC)"
       const m = document.title.match(TYPE_RE);
-      const n = m || (document.title.match(/:\s*(Critical Reasoning|Reading Comprehension|Problem Solving|Data Sufficiency|Sentence Correction|Graphs and Tables)\b/) || [])[1];
-      if (m) { f.type = m[2]; f.topic = m[1]; f.section = TYPE_SECTION[m[2]]; }
-      else if (n) { const code = { 'Critical Reasoning': 'CR', 'Reading Comprehension': 'RC', 'Problem Solving': 'PS', 'Data Sufficiency': 'DS', 'Sentence Correction': 'SC', 'Graphs and Tables': 'G&T' }[n]; f.type = code; f.topic = n; f.section = TYPE_SECTION[code]; }
+      const n = m || (document.title.match(/:\s*(Critical Reasoning|Reading Comprehension|Problem Solving|Data Sufficiency|Sentence Correction|Graphs and Tables|Multi-Source Reasoning|Two-Part Analysis)\b/i) || [])[1];
+      if (m) { f.type = m[2].toUpperCase(); f.topic = m[1]; f.section = TYPE_SECTION[m[2].toUpperCase()]; }
+      else if (n) { const code = { 'critical reasoning': 'CR', 'reading comprehension': 'RC', 'problem solving': 'PS', 'data sufficiency': 'DS', 'sentence correction': 'SC', 'graphs and tables': 'G&T', 'multi-source reasoning': 'MSR', 'two-part analysis': 'TPA' }[String(n).toLowerCase()]; f.type = code; f.topic = n; f.section = TYPE_SECTION[code]; }
     }
     factsCache = { at: t, v: f }; return f;
   }
@@ -165,11 +169,19 @@
     const container = AD.question ? q1(AD.question) : null;
     const opt = findOptions(container || (label ? commonAncestorScope(label.el) : null));
     let scope = container || (opt.els.length ? (label?.el ? commonAncestor(label.el, opt.els[0]) : commonAncestor(opt.els[0], opt.els[opt.els.length - 1])?.parentElement) : null);
-    let tita = null;
+    let tita = null, qnum = null;
     if (AD.parts && container) { // e.g. GMAT Club Data Insights: <select name="q1[s1]">, radios q1[s1..s3]
-      const ctl = qa(AD.parts, container).filter((e) => /\[s\d+\]/.test(e.name || ''));
+      let ctl = qa(AD.parts, container).filter((e) => /\[s\d+\]/.test(e.name || ''));
+      const qnums = [...new Set(ctl.map((e) => +(e.name.match(/^q(\d+)\[/) || [])[1]).filter(Boolean))];
+      let multi = false;
+      if (qnums.length > 1) { // e.g. GMAT Club MSR: q1[..], q2[..] in one box, one shown at a time (fieldset.gc-q-active)
+        const active = q1('fieldset.gc-q-active', container) || qa('fieldset', container).find((f) => vis(f));
+        const n = +((qa(AD.parts, active || container).find((e) => /^q\d+\[/.test(e.name || ''))?.name || '').match(/^q(\d+)\[/) || [])[1] || qnums[0];
+        ctl = ctl.filter((e) => e.name.startsWith(`q${n}[`)); multi = true; qnum = n;
+        label = { el: null, text: `${pageTitle()} · Q${n}`, num: null };
+      } else if (qnums.length === 1) qnum = qnums[0];
       const names = [...new Set(ctl.map((e) => e.name))].sort((a, b) => +a.match(/\[s(\d+)\]/)[1] - +b.match(/\[s(\d+)\]/)[1]);
-      if (names.length > 1 || ctl.some((e) => e.tagName === 'SELECT')) {
+      if (multi || names.length > 1 || ctl.some((e) => e.tagName === 'SELECT')) {
         const val = names.map((n) => { const g = ctl.filter((e) => e.name === n); const sel = g.find((e) => e.tagName === 'SELECT'); const v = sel ? sel.value : (g.find((e) => e.checked)?.value || ''); return v || '-'; });
         tita = { value: val.every((x) => x === '-') ? '' : val.join(','), parts: names.length };
         opt.els = []; opt.sel = -1; scope = container;
@@ -183,7 +195,7 @@
     const marked = AD.mark ? !!q1(AD.mark) : null;
     const sharedFresh = shared && Date.now() - shared.at < 5000;
     const facts = pageFacts();
-    return { label, opt, tita, scope, marked, facts, section: facts?.section || findSection() || (sharedFresh ? shared.section || '' : '') };
+    return { label, opt, tita, scope, marked, facts, qnum, section: facts?.section || findSection() || (sharedFresh ? shared.section || '' : '') };
   }
   // generic: search options near the label first (up to 6 ancestors), else whole page
   function commonAncestorScope(el) { if (!el) return null; let x = el; for (let k = 0; k < 6 && x; k++, x = x.parentElement) { const o = findOptions(x); if (o.els.length >= 2) return x; } return null; }
@@ -282,7 +294,8 @@
     const f = st.facts; if (!f || !S) return;
     const q = S.qs.get(i) || {}; const set = {};
     for (const k of ['topic', 'subtopic', 'difficulty', 'tags', 'level', 'previous', 'solution']) if (f[k] != null && JSON.stringify(q[k]) !== JSON.stringify(f[k])) set[k] = f[k];
-    if (f.answer && q.answer == null) { set.answer = st.opt.els.length ? 'ABCDE'.indexOf(f.answer) : f.answer; set.answerSource = f.answerSource; }
+    const key = st.qnum != null && f.answers?.[st.qnum] != null && (st.tita?.parts || Object.keys(f.answers).length > 1) ? f.answers[st.qnum] : f.answer;
+    if (key && q.answer == null) { set.answer = st.opt.els.length ? 'ABCDE'.indexOf(key) : key; set.answerSource = f.answerSource; }
     if (Object.keys(set).length) upsertQ(i, set);
   }
   // screenshots: when a question first appears, then when the student scrolls a screen further (max 3 per question)

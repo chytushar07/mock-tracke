@@ -47,3 +47,33 @@ test('a section judged "not practice" is kept, not deleted, and can be saved any
   assert.ok(listPngs(downloads).length >= 1, 'saved after "Save skipped sections"');
   assert.deepEqual(await sw.evaluate(async () => (await self.__mt.headers()).map((h) => h.status)), []);
 });
+
+// Real pages checked 13 Dec 2026: Two-part Analysis (one answer per column, "Two-part" with a small p in the title)
+// and Multi-Source Reasoning (q1, q2 … in one box, one shown at a time: each is its own question with its own key).
+test('Two-part Analysis and Multi-Source Reasoning are recorded with their own keys', { timeout: 150000 }, async (t) => {
+  const site = await serve(); const { ctx, sw, downloads } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
+  t.after(async () => { await ctx.close().catch(() => {}); site.close(); });
+  const page = await ctx.newPage();
+  await page.goto('http://gmatclub.com:8765/gc/di-tpa.html'); await wait(2500);
+  await page.locator('input[name="q1[s1]"][value="E"]').check(); await wait(1200);
+  await page.locator('input[name="q1[s2]"][value="A"]').check(); await wait(1500);
+  await page.click('#next'); await wait(2500);
+  await page.locator('input[name="q1[s1]"][value="A"]').check(); await wait(1000);
+  await page.locator('input[name="q1[s2]"][value="B"]').check(); await wait(1000);
+  await page.locator('input[name="q1[s3]"][value="A"]').check(); await wait(1500);
+  await page.click('#nextpart'); await wait(2000);
+  await page.locator('input[name="q2[s1]"][value="B"]').check(); await wait(1000);
+  await page.locator('input[name="q2[s2]"][value="A"]').check(); await wait(1000);
+  await page.locator('input[name="q2[s3]"][value="A"]').check(); await wait(1500);
+  await sw.evaluate(() => self.__mt.setPaused(true)); await wait(9000);
+  const secs = [];
+  for (const f of listPngs(downloads)) { const d = await decode(new Uint8Array(fs.readFileSync(f))); if (d?.kind !== 'question' && d?.meta?.sid && d.questions?.length) secs.push(d); }
+  assert.equal(secs.length, 1);
+  const qs = secs[0].questions.sort((a, b) => a.i - b.i);
+  assert.equal(qs.length, 3);
+  assert.equal(qs[0].final, 'E,A'); assert.equal(qs[0].answer, 'E,A'); assert.equal(qs[0].parts, 2);
+  assert.match(String(qs[1].title), /· Q1$/); assert.equal(qs[1].final, 'A,B,A'); assert.equal(qs[1].answer, 'A,B,B');
+  assert.match(String(qs[2].title), /· Q2$/); assert.equal(qs[2].final, 'B,A,A'); assert.equal(qs[2].answer, 'B,A,A');
+  assert.notEqual(qs[1].fp, qs[2].fp, 'the two MSR questions count as two different questions');
+  assert.equal(secs[0].meta.section, 'Data Insights');
+});

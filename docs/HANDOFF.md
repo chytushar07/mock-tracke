@@ -1,6 +1,6 @@
 # Mock Tracker: the hand-off (single source of truth)
 
-Last updated: 2026-12-13 · Extension **v0.6.7** (self-updating) · Drive script **v4** · Site settings (`adapters.json`) **v8** · 184 module tests + 28 browser tests passing.
+Last updated: 2026-12-13 · Extension **v0.6.8** (self-updating) · Drive script **v4** (live) · Site settings (`adapters.json`) **v8** · 195 module tests + 35 browser tests passing.
 
 This document explains **what the product is, how every piece works, every decision taken and why, where everything lives, how to get access to all of it (§12), and how to operate, change and debug it**. It is the first thing to read. `AGENTS.md` is the dated, per-change log (append to it with every commit). `SPEC.md` is the format contract. This file ties them together.
 
@@ -177,13 +177,15 @@ About 133 KB per question with PNG answer pictures. With JPEG answer pictures it
 
 **Progress saves (v0.6.7):** in a long run, after 15 answered questions or 30 minutes (site settings `checkpointAnswers`, `checkpointMinutes`), the section is saved when moving to a new question and recording carries on in a new section (`endReason: checkpoint`).
 
+**Data Insights on GMAT Club (v0.6.6–v0.6.8):** graphs (drop-downs), tables (Yes/No grid), Two-part Analysis (two columns A–E) and Multi-Source Reasoning are recorded. Part answers are saved as text "D,E" ("-" for a blank part), and the official key the same way. A Multi-Source box holds several questions (q1, q2…, one shown at a time); each is recorded separately as "<title> · Q1", "· Q2" with its own key and fingerprint.
+
 **Internet drops:** a section cut off by a dropped connection is saved as soon as the page comes back, and Pause saves every open section.
 
 **Logs:** `chrome.storage.local.log` (last 500 entries). The popup shows recent ones, and "Copy full log" copies everything with the version and outbox state.
 
 ---
 
-## 5. The Drive script (`apps-script/Code.gs`, v2)
+## 5. The Drive script (`apps-script/Code.gs`, v4 — live since 13 Dec 2026)
 
 A Google Apps Script web app that **runs as the owner** ("Execute as: Me", "Who has access: Anyone"). Nobody signs in to Google. Every request is a `text/plain` POST, which avoids a CORS preflight that Apps Script can't answer, carrying `{name, code, action, …}`. The name + passcode must match a hash in `PEOPLE`.
 

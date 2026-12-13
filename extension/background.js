@@ -13,7 +13,8 @@ const serial = (fn) => (queue = queue.then(fn, fn));
 
 const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 async function fingerprint(q) {
-  const s = `${q.stem || ''}|${(q.options || []).join('|')}`.toLowerCase().replace(/\s+/g, ' ').trim();
+  const part = (String(q.title || '').match(/ · Q(\d+)$/) || [])[1]; // MSR: several questions share one text box
+  const s = `${q.stem || ''}|${(q.options || []).join('|')}${part ? `|q${part}` : ''}`.toLowerCase().replace(/\s+/g, ' ').trim();
   if (!s.replace(/\|/g, '').trim()) return null;
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))).slice(0, 16);
 }
