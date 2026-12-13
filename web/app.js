@@ -794,6 +794,34 @@ function renderReports() {
     });
   }
   renderLog();
+  // ---------- laptops: the pulse each extension sends to Drive ----------
+  let pulses = [];
+  const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} day(s) ago`; };
+  async function checkLaptops() {
+    const box = $('#laptops'); box.textContent = '';
+    if (!store) { box.append(el('p', 'muted', 'Laptop reports come through Google Drive, which this copy of the page cannot reach.')); return; }
+    $('#pulsego').disabled = true; $('#pulsego').textContent = 'Checking…';
+    try { pulses = await store.getPulses(); } catch (e) { box.append(el('p', 'bad', 'Could not ask Google Drive: ' + e.message)); pulses = []; }
+    $('#pulsego').disabled = false; $('#pulsego').textContent = 'Check laptops';
+    if (!pulses.length && !box.childElementCount) box.append(el('p', 'muted', `No laptop has reported for ${PROFILE} yet. It starts once the extension is v0.6.6 or later with Drive backup switched on.`));
+    for (const p of pulses.sort((a, b) => String(b.data?.at).localeCompare(String(a.data?.at)))) {
+      const d = p.data || {}; const stale = Date.now() - Date.parse(d.at) > 20 * 60000;
+      const lap = el('div', 'lap');
+      lap.append(el('b', null, `${d.browser || 'Laptop'} · ${p.device.slice(0, 8)}`), el('div', stale ? 'bad' : 'muted', `Last seen ${ago(d.at)}${stale ? ' (laptop off, offline, or Chrome closed)' : ''} · v${d.version} · ${d.paused ? 'Paused' : 'On'}`));
+      const open = (d.open || []).filter((o) => o.status === 'recording');
+      lap.append(el('div', null, open.length ? `Recording now: ${open.map((o) => `${o.section || 'section'} (last activity ${o.lastActivity ? ago(o.lastActivity) : '?'})`).join(', ')}` : 'No section open'));
+      lap.append(el('div', d.outbox?.waiting ? 'bad' : null, d.outbox?.waiting ? `${d.outbox.waiting} file(s) waiting for Google Drive since ${ago(d.outbox.oldest)}${d.drive?.error ? ` · last error: ${d.drive.error}` : ''}` : 'Everything sent to Google Drive'));
+      if (d.recentSaves?.length) lap.append(el('div', 'muted', 'Last saved: ' + d.recentSaves.slice(0, 3).map((x) => x.file.slice(0, 40)).join(' · ')));
+      const probs = (d.log || []).filter((e) => e.level !== 'info').slice(-5).reverse();
+      if (probs.length) { const ul = el('ul'); for (const e of probs) ul.append(el('li', 'bad', `${new Date(e.at).toLocaleString()} · ${e.msg}`)); lap.append(ul); }
+      box.append(lap);
+    }
+    $('#pulsecopy').hidden = !pulses.length;
+    note('info', `Laptops: ${pulses.length} report(s) for ${PROFILE}`);
+  }
+  $('#pulsego').addEventListener('click', checkLaptops);
+  $('#pulsecopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(JSON.stringify(pulses, null, 1)); $('#pulsecopy').textContent = 'Copied ✓'; } catch { $('#pulsecopy').textContent = 'Could not copy'; } setTimeout(() => { $('#pulsecopy').textContent = 'Copy full report'; }, 2000); });
+  $('#settings details').addEventListener('toggle', (e) => { if (e.target.open && !$('#laptops').childElementCount) checkLaptops(); });
   $('#logcopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(actLog.join('\n')); $('#logcopy').textContent = 'Copied ✓'; setTimeout(() => { $('#logcopy').textContent = 'Copy log'; }, 2000); } catch { const r = document.createRange(); r.selectNodeContents($('#actlog')); getSelection().removeAllRanges(); getSelection().addRange(r); } });
   $('#logsave').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([actLog.join('\r\n')], { type: 'text/plain' })); a.download = `mocktracker-log-${PROFILE}-${new Date().toISOString().slice(0, 10)}.txt`; a.click(); });
   $('#logclear').addEventListener('click', () => { actLog = []; try { localStorage.removeItem(pkey('mt-actlog')); } catch { /* ignore */ } note('info', 'Log cleared'); });

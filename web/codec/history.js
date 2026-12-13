@@ -105,7 +105,7 @@ export class History {
    *  even when cut short) or its tags, the section from its questions, and drops a "passage" that is a forum profile box. */
   static tidy(rec) {
     const TYPES = [[/^Sentenc|\(SC\)/, 'Sentence Correction', 'Verbal'], [/^Critical|\(CR\)/, 'Critical Reasoning', 'Verbal'], [/^Reading|\(RC\)/, 'Reading Comprehension', 'Verbal'],
-      [/^Problem|\(PS\)/, 'Problem Solving', 'Quant'], [/^Data Suf|\(DS\)/, 'Data Sufficiency', 'Data Insights'], [/^(Multi-Source|Table Analysis|Graphics|Two-Part)/, 'Data Insights', 'Data Insights']];
+      [/^Problem|\(PS\)/, 'Problem Solving', 'Quant'], [/^Data Suf|\(DS\)/, 'Data Sufficiency', 'Data Insights'], [/^(Multi-Source|Table Analysis|Graphics|Two-Part|Graphs and Tables)|\((MSR|TA|GI|TPA|G&T)\)/, 'Data Insights', 'Data Insights']];
     const SC_TAGS = /^(Modifiers|Parallelism|Idioms\/Diction|Comparisons|Pronouns|Subject Verb Agreement|Verb Tense\/Form|Grammatical\/Rhetorical|Adjectives and Adverbs|Meaning\/Logical Predication|Conjunctions|Clauses|Punctuation)/;
     const votes = {};
     for (const q of rec.questions || []) {

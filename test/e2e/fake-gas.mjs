@@ -13,6 +13,7 @@ export function fakeAppsScript() {
       getUrl: () => 'https://drive.google.com/drive/folders/' + d.id,
       getFoldersByName: (n) => iter([...all.values()].filter((x) => x.folder && x.parent === d && x.name === n)),
       getFilesByName: (n) => iter([...all.values()].filter((x) => !x.folder && x.parent === d && x.name === n)),
+      getFiles: () => iter([...all.values()].filter((x) => !x.folder && x.parent === d)),
       createFolder: (n) => mkFolder(d, n),
       createFile: (a, text, mime) => (typeof a === 'string' ? mkFile(d, a, Buffer.from(text), mime) : mkFile(d, a.name, a.bytes, a.mime)),
     });

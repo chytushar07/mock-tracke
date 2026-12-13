@@ -14,7 +14,7 @@
  * NOTE: name + passcode keep friends' files apart; they are not strong security.
  */
 var ROOT = 'MockTracker';
-var VERSION = 2;
+var VERSION = 3;
 // SHA-256 of "mocktracker:<name lowercase>:<passcode>", the same as web/profiles.js
 var PEOPLE = {
   Siddhi: 'ac102e70607509cec8dcf3f99b304b3f8be96860b087686b7e254d89e82f3685',
@@ -145,6 +145,19 @@ function doPost(e) {
         gone.forEach(function (p) { var m = log.month(monthOf_(p)); if (m.files[p]) { m.removed[p] = m.files[p].sha; delete m.files[p]; log.touch(p); } });
         log.save();
         return out_({ ok: true, files: sent, gone: gone });
+      }
+      case 'pulse': { // a laptop reporting in: overwrite its one file, no versions, no log entry
+        var dev = String(req.device || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+        var text = JSON.stringify(req.data || {});
+        if (!dev || text.length > 300000) return out_({ ok: false, error: 'bad pulse' });
+        var pdir = folder_(person, 'pulse'), pit = pdir.getFilesByName(dev + '.json');
+        if (pit.hasNext()) pit.next().setContent(text); else pdir.createFile(dev + '.json', text, 'application/json');
+        return out_({ ok: true });
+      }
+      case 'getPulse': {
+        var pd = folder_(person, 'pulse'), all = [], it2 = pd.getFiles();
+        while (it2.hasNext()) { var pf = it2.next(); try { all.push({ device: pf.getName().replace(/\.json$/, ''), updated: pf.getLastUpdated ? pf.getLastUpdated().toISOString() : null, data: JSON.parse(pf.getBlob().getDataAsString()) }); } catch (x) { /* unreadable */ } }
+        return out_({ ok: true, pulses: all });
       }
       case 'getState': return out_({ ok: true, state: readJson_(person, 'dashboard-state.json', null).data });
       case 'putState': { // merge, so two devices never wipe each other's labels or reports

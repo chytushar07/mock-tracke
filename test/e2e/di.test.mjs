@@ -1,0 +1,49 @@
+// GMAT Club Data Insights (owner's report, 13 Dec: graph questions with drop-downs were not recorded and then dropped).
+// Answers have parts (s1, s2, …): drop-downs or one Yes/No row each. Recorded as "D,E"; the official key the same way.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { launch, serve, listPngs } from './harness.mjs';
+import { decode } from '../../codec/mtpng.js';
+import fs from 'node:fs';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+test('Data Insights: drop-down and Yes/No table answers are recorded, keyed and saved', { timeout: 150000 }, async (t) => {
+  const site = await serve(); const { ctx, sw, downloads } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
+  t.after(async () => { await ctx.close().catch(() => {}); site.close(); });
+  const page = await ctx.newPage();
+  await page.goto('http://gmatclub.com:8765/gc/di-gt.html'); await wait(2500);
+  await page.selectOption('select[name="q1[s1]"]', 'C'); await wait(1500);
+  await page.selectOption('select[name="q1[s1]"]', 'D'); await wait(1500);
+  await page.selectOption('select[name="q1[s2]"]', 'E'); await wait(1500);
+  assert.equal(await page.evaluate(() => !!document.querySelector('[data-mock-tracker]')), true, 'the Recording label shows');
+  await page.click('#next'); await wait(2500);
+  await page.locator('input[name="q1[s1]"][value="A"]').check(); await wait(1200);
+  await page.locator('input[name="q1[s2]"][value="B"]').check(); await wait(1200);
+  await page.locator('input[name="q1[s3]"][value="B"]').check(); await wait(1500);
+  await sw.evaluate(() => self.__mt.setPaused(true)); await wait(9000);
+  const secs = [];
+  for (const f of listPngs(downloads)) { const d = await decode(new Uint8Array(fs.readFileSync(f))); if (d?.kind !== 'question' && d?.meta?.sid && d.questions?.length) secs.push(d); }
+  assert.equal(secs.length, 1, 'one section saved (not dropped as "nothing answered")');
+  const qs = secs[0].questions.sort((a, b) => a.i - b.i);
+  assert.equal(qs.length, 2);
+  assert.equal(qs[0].final, 'D,E'); assert.equal(qs[0].answer, 'D,E'); assert.equal(qs[0].parts, 2);
+  assert.equal(qs[1].final, 'A,B,B'); assert.equal(qs[1].answer, 'A,A,B');
+  const texts = secs[0].events.filter((e) => e.type === 5 && e.q === qs[0].i).length;
+  assert.ok(texts >= 2, 'answer changes on the drop-downs are counted: ' + texts);
+  assert.equal(secs[0].meta.section, 'Data Insights');
+});
+
+test('a section judged "not practice" is kept, not deleted, and can be saved anyway', { timeout: 120000 }, async (t) => {
+  const site = await serve(); const { ctx, sw, downloads } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
+  t.after(async () => { await ctx.close().catch(() => {}); site.close(); });
+  const page = await ctx.newPage();
+  await page.goto('http://gmatclub.com:8765/gc/q1.html'); await wait(3000); // a question, looked at, nothing answered
+  await sw.evaluate(() => self.__mt.setPaused(true)); await wait(6000);
+  const kept = await sw.evaluate(async () => (await self.__mt.headers()).map((h) => h.status));
+  assert.deepEqual(kept, ['skipped'], 'kept for 14 days instead of deleted');
+  assert.equal(listPngs(downloads).length, 0, 'not saved as a recording (yet)');
+  const r = await sw.evaluate(() => self.__mt.saveSkipped()); await wait(6000);
+  assert.equal(r.count, 1);
+  assert.ok(listPngs(downloads).length >= 1, 'saved after "Save skipped sections"');
+  assert.deepEqual(await sw.evaluate(async () => (await self.__mt.headers()).map((h) => h.status)), []);
+});

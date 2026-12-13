@@ -107,8 +107,8 @@
   }
   // facts a page states in plain text (GMAT Club style): question type, difficulty, tags, official answer
   let factsCache = { at: 0, v: null };
-  const TYPE_RE = /(Critical Reasoning|Reading Comprehension|Problem Solving|Data Sufficiency|Sentence Correction|Multi-Source Reasoning|Table Analysis|Graphics Interpretation|Two-Part Analysis)\s*\((CR|RC|PS|DS|SC|MSR|TA|GI|TPA)\)/;
-  const TYPE_SECTION = { CR: 'Verbal', RC: 'Verbal', SC: 'Verbal', PS: 'Quant', DS: 'Data Insights', MSR: 'Data Insights', TA: 'Data Insights', GI: 'Data Insights', TPA: 'Data Insights' };
+  const TYPE_RE = /(Critical Reasoning|Reading Comprehension|Problem Solving|Data Sufficiency|Sentence Correction|Multi-Source Reasoning|Table Analysis|Graphics Interpretation|Two-Part Analysis|Graphs and Tables)\s*\((CR|RC|PS|DS|SC|MSR|TA|GI|TPA|G&T)\)/;
+  const TYPE_SECTION = { CR: 'Verbal', RC: 'Verbal', SC: 'Verbal', PS: 'Quant', DS: 'Data Insights', MSR: 'Data Insights', TA: 'Data Insights', GI: 'Data Insights', TPA: 'Data Insights', 'G&T': 'Data Insights' };
   const DIFF_RE = /\b(\d{3}\+?(?:\s*-\s*\d{3})?|Sub\s*\d{3})\s*\((Hard|Medium|Easy)\)/i;
   function pageFacts() {
     if (!AD.pageFacts) return null;
@@ -125,8 +125,9 @@
     }
     if (AD.answerAttr) { // e.g. GMAT Club: <div class="gc-q-item" data-official='{"1":{"s1":"B"}}'>
       const v = q1(AD.answerAttr.sel)?.getAttribute(AD.answerAttr.attr) || '';
-      const m = v.match(/"([A-E])"/) || v.match(/\b([A-E])\b/);
-      if (m) { f.answer = m[1]; f.answerSource = 'official'; }
+      let parts = null; try { const j = JSON.parse(v); const first = j && Object.values(j)[0]; if (first && typeof first === 'object') parts = Object.keys(first).sort((a, b) => +a.slice(1) - +b.slice(1)).map((k) => String(first[k])); } catch { /* not JSON */ }
+      if (parts && parts.length > 1) { f.answer = parts.join(','); f.answerSource = 'official'; } // Data Insights: one letter per part, e.g. "D,E"
+      else { const m = v.match(/"([A-E])"/) || v.match(/\b([A-E])\b/); if (m) { f.answer = m[1]; f.answerSource = 'official'; } }
     }
     if (AD.solutions) { // explanation text from the replies under the question (quoted question removed)
       const S2 = AD.solutions, parts = [];
@@ -149,9 +150,9 @@
     }
     if (!f.type) { // GMAT Club puts it in the page title: "… : Sentence Correction (SC)"
       const m = document.title.match(TYPE_RE);
-      const n = m || (document.title.match(/:\s*(Critical Reasoning|Reading Comprehension|Problem Solving|Data Sufficiency|Sentence Correction)\b/) || [])[1];
+      const n = m || (document.title.match(/:\s*(Critical Reasoning|Reading Comprehension|Problem Solving|Data Sufficiency|Sentence Correction|Graphs and Tables)\b/) || [])[1];
       if (m) { f.type = m[2]; f.topic = m[1]; f.section = TYPE_SECTION[m[2]]; }
-      else if (n) { const code = { 'Critical Reasoning': 'CR', 'Reading Comprehension': 'RC', 'Problem Solving': 'PS', 'Data Sufficiency': 'DS', 'Sentence Correction': 'SC' }[n]; f.type = code; f.topic = n; f.section = TYPE_SECTION[code]; }
+      else if (n) { const code = { 'Critical Reasoning': 'CR', 'Reading Comprehension': 'RC', 'Problem Solving': 'PS', 'Data Sufficiency': 'DS', 'Sentence Correction': 'SC', 'Graphs and Tables': 'G&T' }[n]; f.type = code; f.topic = n; f.section = TYPE_SECTION[code]; }
     }
     factsCache = { at: t, v: f }; return f;
   }
@@ -165,7 +166,16 @@
     const opt = findOptions(container || (label ? commonAncestorScope(label.el) : null));
     let scope = container || (opt.els.length ? (label?.el ? commonAncestor(label.el, opt.els[0]) : commonAncestor(opt.els[0], opt.els[opt.els.length - 1])?.parentElement) : null);
     let tita = null;
-    if (!opt.els.length) {
+    if (AD.parts && container) { // e.g. GMAT Club Data Insights: <select name="q1[s1]">, radios q1[s1..s3]
+      const ctl = qa(AD.parts, container).filter((e) => /\[s\d+\]/.test(e.name || ''));
+      const names = [...new Set(ctl.map((e) => e.name))].sort((a, b) => +a.match(/\[s(\d+)\]/)[1] - +b.match(/\[s(\d+)\]/)[1]);
+      if (names.length > 1 || ctl.some((e) => e.tagName === 'SELECT')) {
+        const val = names.map((n) => { const g = ctl.filter((e) => e.name === n); const sel = g.find((e) => e.tagName === 'SELECT'); const v = sel ? sel.value : (g.find((e) => e.checked)?.value || ''); return v || '-'; });
+        tita = { value: val.every((x) => x === '-') ? '' : val.join(','), parts: names.length };
+        opt.els = []; opt.sel = -1; scope = container;
+      }
+    }
+    if (!opt.els.length && !tita) {
       if (AD.tita) tita = findTita(null);
       else for (let x = label?.el, k = 0; x && k < 6 && !tita; k++, x = x.parentElement) { const t = findTita(x); if (t) { tita = t; scope ||= x; } }
       scope ||= label?.el?.parentElement || null;
@@ -494,6 +504,8 @@
       }
     } else if (st.tita) {
       const v = (st.tita.value || '').trim(); const prev = S.tita.get(i) ?? '';
+      if (st.tita.parts && !S.tita.has(i) && v && lastUserAct < S.enterAt) { S.tita.set(i, v); upsertQ(i, { prefilled: v, parts: st.tita.parts }); return; } // the page restored an earlier answer
+      if (st.tita.parts && !S.qs.get(i)?.parts) upsertQ(i, { parts: st.tita.parts });
       if (v !== prev && (S.titaPending?.v !== v)) S.titaPending = { i, v, at: t0 };
       if (S.titaPending && S.titaPending.i === i && t0 - S.titaPending.at > 800 && S.titaPending.v !== prev) {
         const val = S.titaPending.v; S.titaPending = null; S.tita.set(i, val);

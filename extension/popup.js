@@ -21,6 +21,7 @@ async function refresh() {
     $('drivestate').textContent = !dv.person ? 'Google Drive backup is off. Choose who is recording:'
       : `☁ Backing up to ${dv.person}'s Google Drive` + (dv.waiting ? ` · ${dv.waiting} file(s) waiting` : ' · all sent') + (dv.last?.error ? ` · last try failed (${dv.last.error}); retrying every 5 min` : '');
   }
+  $('saveskipped').textContent = `Save skipped sections (${st.skippedKept || 0})`; $('saveskipped').disabled = !st.skippedKept;
   $('meta').textContent = `Version ${chrome.runtime.getManifest().version} · site settings v${st.cfgVersion ?? '?'}`;
 }
 const toTab = (msg) => chrome.tabs.sendMessage(tab.id, msg).catch(() => {});
@@ -29,6 +30,7 @@ $('pause').onclick = async () => { await chrome.runtime.sendMessage({ type: 'set
 $('allow').onclick = async () => { await chrome.runtime.sendMessage({ type: 'allowSite', host: st.guard.host, tabId: tab.id }); setTimeout(refresh, 800); };
 $('review').onclick = async () => { await toTab({ type: 'captureReview' }); $('status').textContent = 'Answers saved from this page.'; };
 $('diag').onclick = async () => { await toTab({ type: 'diagnose' }); $('status').textContent = 'Page layout saved. Send it from the website (Health → Report on GitHub).'; };
+$('saveskipped').onclick = async () => { const r = await chrome.runtime.sendMessage({ type: 'saveSkipped' }); $('meta').textContent = `Saved ${r?.count ?? 0} skipped section(s).`; };
 $('resave').onclick = async () => { const r = await chrome.runtime.sendMessage({ type: 'resave' }); $('meta').textContent = `Saved ${r?.count ?? 0} image(s) again.`; };
 $('folder').onclick = () => chrome.downloads.showDefaultFolder();
 $('dchange').onclick = () => { formOpen = true; $('driveform').hidden = false; $('dchange').hidden = true; $('drivestate').textContent = 'Who is recording on this computer?'; };

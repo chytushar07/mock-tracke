@@ -91,6 +91,11 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   await page.waitForFunction((p) => { const t = document.querySelector('#syncmsg').textContent; return t !== p && /^Synced/.test(t); }, m2, { timeout: 20000 });
   assert.match(await page.textContent('#syncmsg'), /0 new · 1 updated · 2 already in Drive/);
   assert.ok(gas.files().some((f) => /^\/MockTracker\/Tushar\/_versions\/index \(v1 \d{4}-\d{2}-\d{2}\)\.html$/.test(f)), gas.files().join('\n'));
+  // Settings & help → Laptops shows each laptop's pulse
+  gas.post(JSON.stringify({ name: 'Tushar', code: '0705', action: 'pulse', device: 'dev12345abcd', data: { at: new Date().toISOString(), version: '0.6.6', paused: false, browser: 'Chrome/131', open: [{ status: 'recording', section: 'Verbal', lastActivity: new Date().toISOString() }], outbox: { waiting: 2, oldest: new Date(Date.now() - 600000).toISOString() }, drive: { error: 'Drive answered 503' }, recentSaves: [], log: [{ at: new Date().toISOString(), level: 'warn', kind: 'drive', msg: 'Drive backup waiting' }] } }));
+  await page.evaluate(() => { document.querySelector('#settings details').open = true; });
+  await page.waitForFunction(() => /Recording now: Verbal/.test(document.querySelector('#laptops').textContent), null, { timeout: 15000 });
+  assert.match(await page.textContent('#laptops'), /2 file\(s\) waiting for Google Drive.*Drive answered 503/);
   assert.equal(preflights, 0, 'simple requests only'); assert.equal(googleSignIn, 0, 'nobody signs in to Google');
   assert.equal(await page.isVisible('#drivelink'), true);
   // reload on the laptop: everything is read from the folder, nothing downloaded from Drive

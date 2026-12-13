@@ -256,7 +256,8 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 6px;b
 <style>#fb textarea{width:100%;min-height:110px;font:16px/1.5 inherit;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:10px}#fb .reprow{margin-top:8px}#fb-files{font-size:13px;margin:6px 0}</style>
 
 
-<style>#settings summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}#settings h3{font-size:20px;margin:18px 0 6px}#settings .part{border-top:1px solid var(--line);margin-top:12px}</style>
+<style>#settings summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}#settings h3{font-size:20px;margin:18px 0 6px}#settings .part{border-top:1px solid var(--line);margin-top:12px}#laptops .lap{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:10px;font-size:14px}#laptops .lap b{font-size:15px}#laptops .bad{color:var(--wrong)}#laptops ul{margin:6px 0 0 18px;padding:0}
+</style>
 <section class="band" id="settings" style="padding-top:0"><div class="wrap paper"><details>
   <summary>Settings &amp; help</summary>
   <div class="part" id="aibox">
@@ -266,6 +267,11 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 6px;b
   <button id="keysave" type="button" class="primary">Save</button><button id="keyforget" type="button">Forget key</button></div>
   <p id="keymsg" class="muted" style="font-size:14px" aria-live="polite"></p>
 </div>
+  <div class="part" id="laptopsbox"><h3>Laptops</h3>
+    <p class="muted" style="font-size:13px;margin:4px 0">Each laptop with Mock Tracker reports in to Google Drive every 5 minutes: what it is doing, what is waiting to upload, and its recent log.</p>
+    <div class="reprow"><button id="pulsego" type="button">Check laptops</button><button id="pulsecopy" type="button" hidden>Copy full report</button></div>
+    <div id="laptops"></div>
+  </div>
   <div class="part" id="fb"><h3>Ask for a change</h3>
   <p class="muted" style="font-size:14px">Describe what you want or what went wrong; add a recording or files if they help.</p>
   <textarea id="fb-text" placeholder="e.g. On TIME mocks the section name is missing. Here is a recording of the page."></textarea>

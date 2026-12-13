@@ -1,6 +1,6 @@
 # Mock Tracker: the hand-off (single source of truth)
 
-Last updated: 2026-12-12 (access section added) · Extension **v0.6.2** · Drive script **v2** · Site settings (`adapters.json`) **v7** · 184 module tests + 28 browser tests passing.
+Last updated: 2026-12-13 · Extension **v0.6.6** (self-updating) · Drive script **v3** · Site settings (`adapters.json`) **v8** · 184 module tests + 28 browser tests passing.
 
 This document explains **what the product is, how every piece works, every decision taken and why, where everything lives, how to get access to all of it (§12), and how to operate, change and debug it**. It is the first thing to read. `AGENTS.md` is the dated, per-change log (append to it with every commit). `SPEC.md` is the format contract. This file ties them together.
 
@@ -144,6 +144,7 @@ About 133 KB per question with PNG answer pictures. With JPEG answer pictures it
   | `noSubmitEnd` | Submit answers one question; it doesn't end the session |
   | `solutions` | explanation posts |
   | `pictureHide` | toolbars to drop from pictures |
+  | `parts` | multi-part answers (Data Insights drop-downs and Yes/No grids), recorded as "D,E" |
   | `answerRegex` | patterns for the answer key |
 
 - **GMAT Club** (real markup checked in the owner's Chrome):
@@ -153,7 +154,7 @@ About 133 KB per question with PNG answer pictures. With JPEG answer pictures it
   - type: the title "… : Critical Reasoning (CR)", or "Sentence Correction (SC)", "Problem Solving (PS)" …, mapped to Verbal / Quant / Data Insights
 - Also handled: shadow DOM, split frames (shared labels), prefilled answers (GMAT Club re-ticks your old answer: stored as `prefilled`, not as a choice), resume after reload/update, sleep → PAUSE, crash recovery from a journal.
 
-**Not saved (logged as `skip`):**
+**Not saved as a recording (logged as `skip`), but kept for 14 days** (popup More → Save skipped sections saves them anyway):
 - pages with no real question
 - recordings where nothing was answered and either it lasted under 60 s **or it had ≤2 questions** (v0.6.2: a tab left open was being re-recorded at every pause)
 - review images with no answers
@@ -169,6 +170,10 @@ About 133 KB per question with PNG answer pictures. With JPEG answer pictures it
 - Section images also get a 30-day safety copy in IndexedDB ("save my last 30 days again").
 
 **Drive outbox (v0.6.0):** IndexedDB `mt` v3, store `outbox`, keyed by Drive path, holding base64 + SHA-256. It's sent in bundles (≤10 files or 6 MB) to the script's `put`, right after each section and on the `outbox` alarm every 5 minutes. A file leaves only when Drive confirms it. While offline it just waits (logged once per 30 minutes). `uploadUrl` can be overridden from `adapters.json`.
+
+**Pulse (v0.6.6):** every 5 minutes, after each save and on Pause/Start, the laptop writes `MockTracker/<Name>/pulse/<device>.json` through the Drive script: version, on/paused, open and kept-skipped sections, files waiting, last Drive error, recent saves, last 200 log lines. Read it with the script's `getPulse`, or on the website under Settings & help → Laptops. A laptop that stops pulsing is off, offline, or Chrome is closed.
+
+**Internet drops:** a section cut off by a dropped connection is saved as soon as the page comes back, and Pause saves every open section.
 
 **Logs:** `chrome.storage.local.log` (last 500 entries). The popup shows recent ones, and "Copy full log" copies everything with the version and outbox state.
 
@@ -186,7 +191,8 @@ A Google Apps Script web app that **runs as the owner** ("Execute as: Me", "Who 
 | `get {paths}` | Returns files as base64, up to ~20 MB per call. Files deleted by hand are reported as `gone` and forgotten. |
 | `getState` / `putState` | `dashboard-state.json`: topic labels, answer-key verdicts, reports. **Merged**, never overwritten, so two devices can't wipe each other. |
 | `upload` / bare `{path,…}` | v1 compatibility (one file per request). |
-| `GET` | `{ok:true, app:'mock-tracker-uploader', v:2}` (health check). |
+| `pulse {device, data}` / `getPulse` | A laptop's status file `pulse/<device>.json`, overwritten each time (no versions, not in the log) / all of a person's pulses. |
+| `GET` | `{ok:true, app:'mock-tracker-uploader', v:3}` (health check). |
 
 **Drive layout** for each person: `MockTracker/<Name>/YYYY/MM/…` (same as the laptop) plus:
 - `index/<YYYY-MM>.json` (`{files:{path:{id,sha,size,version,at}}, removed:{path:sha}}`)
@@ -365,7 +371,7 @@ Claude can also read a person's Drive through the script (`list`/`get` with that
 - The claude.ai copy can't read folders or reach Drive (sandbox).
 - The folder sync only works in Chrome/Edge on a computer, and while the tab is open. The extension's own backup covers the rest.
 - Chrome sometimes asks again before reading a folder ("Allow on every visit" helps). Until then the site loads from Drive.
-- Data Insights (DS/MSR/TA/GI/TPA) mapping exists, but there's no real data from it yet.
+- Data Insights on GMAT Club: drop-downs and Yes/No grids are supported (v0.6.6). Multi-Source Reasoning tabs and Two-Part Analysis haven't been seen on a real page yet.
 - The CAT sites have no adapter yet (they need a page's HTML from a real CAT mock).
 
 **Open items:**

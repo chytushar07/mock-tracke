@@ -52,6 +52,17 @@ test("extension: chosen person + passcode, recordings go to that person's Drive 
   const inDrive = gas.files().filter((f) => f.startsWith('/MockTracker/Siddhi/2') && f.endsWith('.png'));
   assert.ok(inDrive.length >= 1, gas.files().join('\n'));
   assert.ok(puts >= 1 && puts <= 2, 'bundled: ' + puts);
+  // pulse: the laptop reports in to Drive (status + recent log), readable with the person's passcode
+  const pr = await sw.evaluate(() => self.__mt.sendPulse('test', true));
+  assert.equal(pr.sent, true, JSON.stringify(pr));
+  assert.ok(gas.files().some((f) => /^\/MockTracker\/Siddhi\/pulse\/[A-Za-z0-9_-]+\.json$/.test(f)), gas.files().join('\n'));
+  const pulses = JSON.parse(gas.post(JSON.stringify({ name: 'Siddhi', code: '0507', action: 'getPulse' }))).pulses;
+  assert.equal(pulses.length, 1); assert.equal(pulses[0].data.person, 'Siddhi'); assert.equal(pulses[0].data.outbox.waiting, 0);
+  assert.ok(pulses[0].data.log.some((e) => /Sent \d+ file/.test(e.msg)), 'recent log included');
+  assert.match(pulses[0].data.version, /^\d+\.\d+\.\d+$/);
+  await sw.evaluate(() => self.__mt.sendPulse('again', true));
+  assert.equal(gas.files().filter((f) => /\/pulse\//.test(f)).length, 1, 'one file per laptop, overwritten');
+  assert.equal(JSON.parse(gas.post(JSON.stringify({ name: 'Tushar', code: '0705', action: 'getPulse' }))).pulses.length, 0, "Tushar can't see Siddhi's pulse");
   const elog = (await sw.evaluate(async () => (await chrome.storage.local.get('log')).log || [])).map((e) => e.msg).join('\n');
   assert.match(elog, /Drive backup waiting \(Drive answered 503\)/); assert.match(elog, /Sent \d+ file\(s\) to Siddhi's Google Drive/);
   assert.ok(!gas.files().some((f) => f.startsWith('/MockTracker/Tushar/2')), "nothing in Tushar's folder");

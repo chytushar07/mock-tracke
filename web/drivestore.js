@@ -59,6 +59,7 @@ export function createDriveStore({ url, profile, code }) {
       }
       return out;
     },
+    async getPulses() { return (await post({ action: 'getPulse' })).pulses || []; },
     async getState() { return (await post({ action: 'getState' })).state; },
     async putState(state) { await post({ action: 'putState', state }); },
   };

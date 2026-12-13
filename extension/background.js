@@ -114,12 +114,39 @@ async function doFlush() {
   return { sent };
 }
 chrome.alarms.create('outbox', { periodInMinutes: 5 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'outbox') flushOutbox().catch(() => {}); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'outbox') flushOutbox().catch(() => {}).finally(() => sendPulse('every 5 min').catch(() => {})); });
+
+// ---------- pulse: this laptop reports in to Drive (MockTracker/<Name>/pulse/<device>.json) ----------
+// So the owner (or Claude, through the Drive script) can see each laptop's state and recent log without reaching it:
+// last seen, version, on/paused, open sections, files waiting for Drive, last Drive error, recent saves, last 200 log lines.
+async function pulseData(reason) {
+  const hs = await headers(); const { idx = [] } = await store.get('idx'); const { log: L = [] } = await store.get('log');
+  const ob = (await outboxAll()); const dv = await driveSettings(); const { driveLast } = await store.get('driveLast');
+  return {
+    at: new Date().toISOString(), reason, version: chrome.runtime.getManifest().version, person: dv?.person || null,
+    paused: await isPaused(), siteSettings: (await getConfig())?.version ?? null, updatePending: !!updatePending, online: navigator.onLine,
+    browser: (navigator.userAgent.match(/(Edg|Chrome)\/[\d.]+/) || [''])[0],
+    skippedKept: hs.filter((h) => h.status === 'skipped').map((h) => ({ section: h.meta?.section || '', url: String(h.meta?.url || '').slice(0, 120), why: h.skipWhy, at: new Date(h.skippedAt || 0).toISOString() })),
+    open: hs.filter((h) => h.status !== 'skipped').map((h) => ({ status: h.status, section: h.meta?.section || '', mock: h.meta?.mock || '', started: h.meta?.startUtc || null, lastActivity: h.lastActivity ? new Date(h.lastActivity).toISOString() : null, chunks: (h.seqs || []).length, detached: !!h.detachedAt })),
+    outbox: { waiting: ob.length, bytes: ob.reduce((a, x) => a + (x.size || 0), 0), oldest: ob.length ? new Date(Math.min(...ob.map((x) => x.at))).toISOString() : null },
+    drive: driveLast || null,
+    recentSaves: idx.slice(-15).reverse().map((x) => ({ file: String(x.file || '').split('/').pop(), started: x.startUtc })),
+    log: L.slice(-200).map((e) => ({ at: e.at, level: e.level || 'info', kind: e.kind || '', msg: String(e.msg || '').slice(0, 300) })),
+  };
+}
+let lastPulseAt = 0;
+async function sendPulse(reason = 'now', force = false) {
+  const dv = await driveSettings(); if (!dv?.person || !navigator.onLine) return { sent: false };
+  if (!force && Date.now() - lastPulseAt < 60e3) return { sent: false }; // at most once a minute
+  lastPulseAt = Date.now();
+  try { await drivePost({ action: 'pulse', device: await deviceId(), data: await pulseData(reason) }); return { sent: true }; }
+  catch (e) { return { sent: false, error: e.message }; } // an older Drive script without pulse, or offline: try next time
+}
 async function driveSetup({ person, code }) {
   if (!person) { await store.set({ drive: null }); return { ok: true }; }
   const before = await driveSettings();
   await store.set({ drive: { person, code: String(code || '').trim() } });
-  try { const j = await drivePost({ action: 'have', files: [] }); log({ kind: 'drive', msg: `Backing up to ${person}'s Google Drive folder` }); flushOutbox().catch(() => {}); return { ok: true, folderUrl: j.folderUrl }; }
+  try { const j = await drivePost({ action: 'have', files: [] }); log({ kind: 'drive', msg: `Backing up to ${person}'s Google Drive folder` }); flushOutbox().catch(() => {}).finally(() => sendPulse('backup switched on', true).catch(() => {})); return { ok: true, folderUrl: j.folderUrl }; }
   catch (e) { await store.set({ drive: before }); return { ok: false, error: /passcode/.test(e.message) ? 'That passcode is not right for ' + person : e.message }; }
 }
 async function driveStatus() {
@@ -337,12 +364,18 @@ async function onFlush(msg, tabId) {
     const k = `j:${msg.sid}`; const h = (await store.get(k))[k] || { status: 'recording', seqs: [], created: Date.now() };
     if (h.status !== 'recording') return;
     h.meta = msg.meta; h.tabId = tabId; h.lastActivity = Date.now(); delete h.detachedAt;
+    const isNew = !h.seqs.length;
     if (!h.badged) { h.badged = true; badge(tabId, 'REC', '#d32f2f'); }
     if (!h.seqs.includes(msg.seq)) h.seqs.push(msg.seq);
     await store.set({ [k]: h });
+    if (isNew) cutOffSessions = (await headers()).filter((o) => o.sid !== msg.sid && o.status === 'recording' && o.tabId === tabId).map((o) => o.sid);
   });
+  // a new session in a tab whose earlier session was cut off (internet dropped, page crashed, error page):
+  // save the earlier one now instead of waiting for its grace period or the 15-minute idle end
+  for (const sid of cutOffSessions.splice(0)) { log({ kind: 'save', msg: 'Saved a section that was cut off (page reloaded or connection lost)' }); finalize(sid, 'page-closed').catch(() => {}); }
   return { ok: true };
 }
+let cutOffSessions = [];
 
 async function finalize(sid, reason, recovered = false) {
   return serial(async () => {
@@ -362,13 +395,13 @@ async function finalize(sid, reason, recovered = false) {
     const looksLikeQuestions = questions.some((q) => (q.options || []).length >= 2 || q.type === 'tita' || (q.stem || '').length > 40);
     if (!looksLikeQuestions && reason !== 'manual') { // e.g. a page with a text box that was mistaken for a question
       log({ kind: 'skip', msg: `Not saved: ${h.meta?.url || 'a page'} had no real question on it` });
-      const shots0 = await shotsFor(sid); await dropShots(shots0); await cleanup(sid, seqs); return;
+      await keepSkipped(sid, 'no real question on the page'); return;
     }
     const spanMs = Math.max(0, ...events.map((e) => e.t || 0));
     // nothing answered: a short look, or one or two questions left open in a tab (re-recorded at every pause), is not practice
     if (!answered && (spanMs < 60000 || questions.length <= 2) && reason !== 'manual') {
       log({ kind: 'skip', msg: `Not saved: ${h.meta?.section || h.meta?.url || 'a page'} was ${spanMs < 60000 ? `only viewed for ${Math.round(spanMs / 1000)} s` : `open with ${questions.length} question(s)`} and nothing was answered` });
-      const shots = await shotsFor(sid); await dropShots(shots); await cleanup(sid, seqs); return;
+      await keepSkipped(sid, 'nothing was answered'); return;
     }
     for (const q of questions) { q.fp ??= await fingerprint(q); if (!('final' in q)) q.final = null; }
     const meta = { ...h.meta, strings, recovered: recovered || !!h.meta?.recovered, endReason: reason, deviceId: await deviceId(), ext: chrome.runtime.getManifest().version, person: await drivePerson() };
@@ -386,10 +419,23 @@ async function finalize(sid, reason, recovered = false) {
     await remember(meta, questions, filename);
     badge(h.tabId, '✓', '#2e7d32'); setTimeout(() => badge(h.tabId, ''), 8000);
     saveQuestionImages(meta, questions, events)
-      .finally(() => flushOutbox().catch(() => {})) // straight to Google Drive, no website needed
+      .finally(() => flushOutbox().catch(() => {}).finally(() => sendPulse('section saved', true).catch(() => {}))) // straight to Google Drive, no website needed
       .then((n) => tell(h.tabId, `Saved to Downloads › MockTracker · ${meta.section || 'section'} · ${questions.length} question${questions.length === 1 ? '' : 's'}${n ? ` + ${n} question image${n === 1 ? '' : 's'}` : ''}`))
       .catch((e) => { log({ level: 'warn', kind: 'question', msg: 'Question images failed: ' + e.message }); tell(h.tabId, 'Section saved, but question images failed (see the log)', false); });
   });
+}
+// a section judged "not practice" is kept (journal + pictures) for 14 days, never deleted at once:
+// the popup's "Save skipped sections" turns them into normal recordings if the judgement was wrong
+const SKIP_KEEP_MS = 14 * 864e5;
+async function keepSkipped(sid, why) {
+  const k = `j:${sid}`; const h = (await store.get(k))[k]; if (!h) return;
+  h.status = 'skipped'; h.skippedAt = Date.now(); h.skipWhy = why; await store.set({ [k]: h });
+}
+async function saveSkipped() {
+  let n = 0;
+  for (const h of await headers()) if (h.status === 'skipped') { const k = `j:${h.sid}`; await store.set({ [k]: { ...h, status: 'recording' } }); await finalize(h.sid, 'manual').catch(() => {}); n++; }
+  log({ kind: 'save', msg: `Saved ${n} skipped section(s) at your request` });
+  return { ok: true, count: n };
 }
 async function cleanup(sid, seqs) { await store.remove([`j:${sid}`, ...seqs.map((s) => `c:${sid}:${s}`)]); }
 async function remember(meta, questions, filename) {
@@ -428,6 +474,7 @@ async function sweep(startup = false) {
       const k = `j:${h.sid}`; const cur = (await store.get(k))[k]; if (cur) { cur.status = 'failed'; await store.set({ [k]: cur }); }
       continue;
     }
+    if (h.status === 'skipped') { if (Date.now() - (h.skippedAt || 0) > SKIP_KEEP_MS) { await dropShots(await shotsFor(h.sid)); await cleanup(h.sid, h.seqs || []); } continue; }
     if (h.status !== 'recording') continue;
     if (h.detachedAt && Date.now() - h.detachedAt > 100000) { await checkDetached(h.sid); continue; }
     let tabAlive = true; try { await chrome.tabs.get(h.tabId); } catch { tabAlive = false; }
@@ -572,6 +619,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     : msg?.type === 'popupStatus' ? popupStatus(msg.tabId)
     : msg?.type === 'driveSetup' ? driveSetup(msg)
     : msg?.type === 'driveFlush' ? flushOutbox()
+    : msg?.type === 'saveSkipped' ? saveSkipped()
     : msg?.type === 'fullLog' ? (async () => ({ ok: true, log: (await store.get('log')).log || [], drive: await driveStatus(), version: chrome.runtime.getManifest().version }))()
     : null;
   if (!p) return false;
@@ -583,9 +631,9 @@ async function popupStatus(tabId) {
   const hs = await headers();
   const { log: L = [], warnings = [] } = await store.get(['log', 'warnings']);
   const cfg = await getConfig();
-  return { ok: true, drive: await driveStatus(), paused: await isPaused(), guard: guardedTabs.get(tabId) || null, cfgVersion: cfg?.version, updatePending, safetyCopies: (await allCopies()).length, warnings,
+  return { ok: true, skippedKept: hs.filter((h) => h.status === 'skipped').length, drive: await driveStatus(), paused: await isPaused(), guard: guardedTabs.get(tabId) || null, cfgVersion: cfg?.version, updatePending, safetyCopies: (await allCopies()).length, warnings,
     log: L.filter((e) => e.level !== 'info' || ['guard', 'review', 'update', 'recover', 'resume', 'safety', 'drive', 'save'].includes(e.kind)).slice(-8).reverse(),
-    recording: hs.filter((h) => h.status === 'recording' && h.tabId === tabId).map((h) => ({ section: h.meta?.section, since: h.created })), pending: hs.filter((h) => h.status !== 'recording').length, recent: idx.slice(-5).reverse().map((s) => ({ file: s.file, at: s.startUtc })) };
+    recording: hs.filter((h) => h.status === 'recording' && h.tabId === tabId).map((h) => ({ section: h.meta?.section, since: h.created })), pending: hs.filter((h) => h.status !== 'recording' && h.status !== 'skipped').length, recent: idx.slice(-5).reverse().map((s) => ({ file: s.file, at: s.startUtc })) };
 }
 // ---------- the on/off switch (Pause / Start), remembered across restarts ----------
 async function isPaused() { return !!(await store.get('paused')).paused; }
@@ -595,8 +643,12 @@ async function setPaused(v) {
   if (v) await chrome.action.setBadgeBackgroundColor({ color: '#616161' }).catch(() => {});
   log({ kind: 'pause', msg: v ? 'Paused by you: nothing is recorded until you press Start' : 'Started by you: recording begins when a question appears' });
   for (const t of await chrome.tabs.query({}).catch(() => [])) chrome.tabs.sendMessage(t.id, { type: v ? 'pause' : 'resume' }).catch(() => {});
+  if (v) setTimeout(async () => { // sessions whose page is gone (cut off) can't hear "pause": save them here
+    for (const h of await headers()) if (h.status === 'recording') await finalize(h.sid, 'paused').catch(() => {});
+  }, 3000);
+  setTimeout(() => sendPulse(v ? 'paused' : 'started', true).catch(() => {}), 5000);
 }
 chrome.commands.onCommand.addListener(async (cmd) => { if (cmd === 'toggle-recording') setPaused(!(await isPaused())); });
 isPaused().then((p) => p && chrome.action.setBadgeText({ text: 'II' }).catch(() => {}));
 // test hook (used by the automated end-to-end tests only)
-self.__mt = { sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies, setPaused, isPaused, driveSetup, flushOutbox, outboxAll, driveStatus };
+self.__mt = { sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies, setPaused, isPaused, driveSetup, flushOutbox, outboxAll, driveStatus, sendPulse, pulseData, saveSkipped };
