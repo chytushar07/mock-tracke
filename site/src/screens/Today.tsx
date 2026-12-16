@@ -107,10 +107,10 @@ function Scores() {
   const [f, setF] = React.useState({ date: today, kind: 'official', provider: '', total: '', q: '', v: '', di: '' });
   const num = (v: string) => (v.trim() === '' ? undefined : Number(v));
   const save = async (e: React.FormEvent) => {
-    e.preventDefault();
+    e.preventDefault(); setErr('');
     const r = await core.addScore({ date: f.date, kind: f.kind, provider: f.provider.trim(), total: num(f.total), q: num(f.q), v: num(f.v), di: num(f.di) });
     if (!r.ok) { setErr(r.error); return; }
-    setErr(''); setF({ ...f, provider: '', total: '', q: '', v: '', di: '' });
+    setErr(''); setF((p) => ({ ...p, provider: '', total: '', q: '', v: '', di: '' })); // only the score fields: a date typed meanwhile stays
   };
   const input = 'h-9 w-full rounded-lg border border-input bg-card px-3 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30';
   return (

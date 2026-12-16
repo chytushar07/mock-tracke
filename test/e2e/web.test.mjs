@@ -92,7 +92,8 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
     await page.fill('#sc-q', q ? String(q) : ''); await page.fill('#sc-v', v ? String(v) : ''); await page.fill('#sc-di', di ? String(di) : '');
     const before = await page.locator('#sc-list > li').count();
     await page.click('#sc-form button[type=submit]');
-    await page.waitForFunction((n) => document.querySelectorAll('#sc-list > li').length > n || document.querySelector('#sc-err').textContent, before);
+    if (total > 805) await page.waitForFunction(() => document.querySelector('#sc-err').textContent);
+    else await page.waitForFunction((n) => document.querySelectorAll('#sc-list > li').length > n, before); // saved, not just "a message is showing"
   };
   await addScore('2026-11-01', 'official', 850);
   assert.match(await page.textContent('#sc-err'), /between 205 and 805/, 'an impossible score is refused');
