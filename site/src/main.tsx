@@ -15,5 +15,5 @@ function Root() {
   return <CoreProvider core={core}><App /></CoreProvider>;
 }
 // the theme before the first paint, so dark mode never flashes white
-try { const t = localStorage.getItem('mt-theme'); if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('dark'); } catch { /* ignore */ }
+{ let t = ''; try { t = localStorage.getItem('mt-theme') || ''; } catch { /* storage off */ } document.documentElement.dataset.theme = t === 'dark' || t === 'light' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; }
 createRoot(document.getElementById('root')!).render(<Root />);

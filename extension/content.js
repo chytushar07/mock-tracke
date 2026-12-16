@@ -577,9 +577,45 @@
   // unless the same page comes back within 20 s (a reload resumes the same section)
   addEventListener('pagehide', () => { if (S) { flush(); send({ type: 'detached', sid: S.sid, graceMs: AD.continueAcrossPages ? 90000 : 20000 }); } });
 
+  // ---------------- the cheering cat: every 10 questions answered in a row ----------------
+  const CAT_SVG = `<svg viewBox="0 0 170 160" aria-hidden="true"><g fill="#ff9db4"><path class="heart" d="M128 40 c-3-5-11-3-9 3 c1 3 9 8 9 8 s8-5 9-8 c2-6-6-8-9-3z"/><path class="heart" style="animation-delay:1s" d="M142 60 c-3-5-11-3-9 3 c1 3 9 8 9 8 s8-5 9-8 c2-6-6-8-9-3z"/></g><g class="bob">`
+    + `<g class="tail"><path d="M120 128 C150 126 158 100 146 84" fill="none" stroke="#4a3333" stroke-width="15" stroke-linecap="round"/><path d="M120 128 C150 126 158 100 146 84" fill="none" stroke="#ffcf9e" stroke-width="9.5" stroke-linecap="round"/></g>`
+    + `<ellipse cx="84" cy="118" rx="44" ry="31" fill="#fff4e6" stroke="#4a3333" stroke-width="3"/><ellipse cx="66" cy="146" rx="12" ry="7" fill="#fff4e6" stroke="#4a3333" stroke-width="3"/><ellipse cx="102" cy="146" rx="12" ry="7" fill="#fff4e6" stroke="#4a3333" stroke-width="3"/>`
+    + `<g class="paw"><path d="M50 112 C38 104 30 92 27 78" fill="none" stroke="#4a3333" stroke-width="17" stroke-linecap="round"/><path d="M50 112 C38 104 30 92 27 78" fill="none" stroke="#fff4e6" stroke-width="11" stroke-linecap="round"/><circle cx="26" cy="73" r="10.5" fill="#fff4e6" stroke="#4a3333" stroke-width="3"/><circle cx="26" cy="76" r="3.2" fill="#ff9db4"/></g>`
+    + `<path d="M44 52 L50 14 L78 36 Z" fill="#fff4e6" stroke="#4a3333" stroke-width="3" stroke-linejoin="round"/><path d="M52 44 L55 25 L69 37 Z" fill="#ff9db4"/><path d="M124 52 L118 14 L90 36 Z" fill="#ffcf9e" stroke="#4a3333" stroke-width="3" stroke-linejoin="round"/><path d="M116 44 L113 25 L99 37 Z" fill="#ff9db4"/>`
+    + `<ellipse cx="84" cy="70" rx="48" ry="41" fill="#fff4e6" stroke="#4a3333" stroke-width="3"/><path d="M96 33 q16 4 26 22 q-14 -4 -24 -2 z" fill="#ffcf9e"/>`
+    + `<g class="eye"><ellipse cx="66" cy="70" rx="7.5" ry="8.5" fill="#2b1c1c"/><circle cx="68.6" cy="66.5" r="2.8" fill="#fff"/></g><g class="eye"><ellipse cx="102" cy="70" rx="7.5" ry="8.5" fill="#2b1c1c"/><circle cx="104.6" cy="66.5" r="2.8" fill="#fff"/></g>`
+    + `<ellipse cx="55" cy="84" rx="7" ry="4" fill="#ff9db4" opacity=".55"/><ellipse cx="113" cy="84" rx="7" ry="4" fill="#ff9db4" opacity=".55"/><path d="M80.5 80 h7 l-3.5 4 z" fill="#ff9db4" stroke="#4a3333" stroke-width="1.6" stroke-linejoin="round"/>`
+    + `<path d="M78 87 q3 4 6 0 q3 4 6 0" fill="none" stroke="#4a3333" stroke-width="2.2" stroke-linecap="round"/><path d="M44 78 L28 74 M44 84 L28 86 M124 78 L140 74 M124 84 L140 86" stroke="#4a3333" stroke-width="1.8" stroke-linecap="round" opacity=".75"/></g></svg>`;
+  const CHEERS = (n) => n === 10 ? ['10 in a row. Nice!', 'Keep going: the next 10 earns another cheer.']
+    : n === 20 ? ['20 questions! On a roll.', 'Awesome focus. Solve a few more?']
+    : n === 30 ? ['30 in a row. Awesome!', 'That is real stamina. Keep it up.']
+    : n % 50 === 0 ? [`${n} questions. Brilliant!`, 'You should be proud. One more set?']
+    : [`${n} in a row!`, 'Steady and strong. Keep solving.'];
+  // a run: answers with no gap of more than 10 minutes, counted across GMAT Club's page-per-question and progress saves
+  const CHEER_GAP_MS = 10 * 60 * 1000;
+  let cheerOff = false;
+  try { chrome.storage.local.get('cheerOff', (v) => { cheerOff = !!v?.cheerOff; }); chrome.storage.onChanged.addListener((c) => { if (c.cheerOff) cheerOff = !!c.cheerOff.newValue; }); } catch { /* extension reloaded */ }
+  function cheerTick() {
+    if (!S || !IS_TOP || cheerOff) return;
+    const total = (S.answeredBefore || 0) + [...S.sel.values()].filter((v) => v !== -1).length + [...S.tita.values()].filter((v) => v).length;
+    let st; try { st = JSON.parse(sessionStorage.getItem('mt-cheer') || 'null'); } catch { st = null; }
+    st ||= { sid: S.sid, last: total, run: 0, at: Date.now(), shown: 0 };
+    const delta = st.sid === S.sid ? total - st.last : total; // a progress save starts a new section: its count starts again
+    if (delta > 0) {
+      if (Date.now() - st.at > CHEER_GAP_MS) { st.run = 0; st.shown = 0; }
+      st.run += delta; st.at = Date.now();
+      const m = Math.floor(st.run / 10);
+      if (m > st.shown) { st.shown = m; ui.cheer(m * 10); send({ type: 'log', level: 'info', kind: 'cheer', host, msg: `Cheering cat: ${m * 10} questions in a row` }); }
+    }
+    st.sid = S.sid; st.last = total;
+    try { sessionStorage.setItem('mt-cheer', JSON.stringify(st)); } catch { /* storage off */ }
+  }
+
   // ---------------- on-page indicator: you always know whether it's recording ----------------
   const ui = (() => {
-    let host = null, pill = null, toastEl = null, mini = false, hidden = false;
+    let host = null, pill = null, toastEl = null, cheerEl = null, mini = false, hidden = false;
+    const hideCheer = () => { if (!cheerEl || cheerEl.hidden) return; cheerEl.classList.add('out'); setTimeout(() => { cheerEl.hidden = true; cheerEl.classList.remove('out'); }, 250); };
     const mount = () => {
       if (host || !document.body) return;
       document.querySelectorAll('[data-mock-tracker]').forEach((e) => e.remove());
@@ -591,8 +627,20 @@
         .p:hover{opacity:1}.d{width:10px;height:10px;border-radius:50%;background:#e53935;animation:b 1.4s infinite}.mini .t{display:none}.mini{padding:7px}
         .t{white-space:nowrap}.x{pointer-events:auto;font:600 11px system-ui,Segoe UI,sans-serif;color:#1b1d26;background:#fff;border:0;border-radius:999px;padding:4px 9px;cursor:pointer}.mini .x{display:none}.toast{pointer-events:none;margin-top:8px;font:600 12px system-ui,Segoe UI,sans-serif;color:#fff;background:#2e7d32;border-radius:8px;padding:8px 12px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
         .toast.warn{background:#b26a00}@keyframes b{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.d{animation:none}}
-      </style><div class="p"><span class="d"></span><span class="t"></span><button class="x" title="Pause Mock Tracker (saves this section)">Pause</button></div><div class="toast" hidden></div>`;
-      pill = root.querySelector('.p'); toastEl = root.querySelector('.toast');
+        .cheer{pointer-events:auto;display:flex;align-items:center;gap:10px;margin-bottom:8px;width:max-content;max-width:300px;padding:8px 14px 8px 8px;border-radius:18px;background:#fff;color:#1b1d26;font:500 13px/1.35 system-ui,Segoe UI,sans-serif;box-shadow:0 10px 30px rgba(194,24,91,.22),0 2px 6px rgba(0,0,0,.08);border:1px solid #f8d7e4;transform-origin:20% 100%;animation:cin .55s cubic-bezier(.34,1.56,.64,1) both;cursor:pointer}
+        .p{width:max-content}.cheer.out{animation:cout .25s cubic-bezier(.33,.17,.67,.5) both}.cheer b{display:block;font-size:14px;font-weight:700;color:#c2185b}.cheer small{color:#5d6070;font-size:12px}
+        .cheer svg{width:64px;height:60px;flex:none;overflow:visible}
+        @keyframes cin{from{opacity:0;transform:translateY(14px) scale(.85);filter:blur(4px)}to{opacity:1;transform:none;filter:none}}@keyframes cout{to{opacity:0;transform:translateY(8px) scale(.94)}}
+        .cheer .bob{animation:cb 2.4s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 100%}.cheer .paw{animation:cw 1.6s ease-in-out infinite;transform-box:fill-box;transform-origin:30% 90%}
+        .cheer .tail{animation:ct 1.8s ease-in-out infinite;transform-box:fill-box;transform-origin:0 90%}.cheer .eye{animation:ce 4.2s infinite;transform-box:fill-box;transform-origin:50% 50%}
+        .cheer .heart{animation:ch 2.2s ease-out infinite;transform-box:fill-box}
+        @keyframes cb{50%{transform:translateY(-3px)}}@keyframes cw{20%{transform:rotate(-24deg)}40%{transform:rotate(8deg)}60%{transform:rotate(-20deg)}80%{transform:rotate(4deg)}}
+        @keyframes ct{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(14deg)}}@keyframes ce{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
+        @keyframes ch{0%{transform:translateY(0) scale(.4);opacity:0}15%{opacity:1}100%{transform:translateY(-40px) scale(1.1);opacity:0}}
+        @media (prefers-reduced-motion:reduce){.cheer,.cheer *{animation:none!important}}
+      </style><div class="cheer" hidden></div><div class="p"><span class="d"></span><span class="t"></span><button class="x" title="Pause Mock Tracker (saves this section)">Pause</button></div><div class="toast" hidden></div>`;
+      pill = root.querySelector('.p'); toastEl = root.querySelector('.toast'); cheerEl = root.querySelector('.cheer');
+      cheerEl.addEventListener('click', () => hideCheer());
       pill.addEventListener('click', (e) => { e.stopPropagation(); if (e.target.closest('.x')) return; mini = !mini; pill.classList.toggle('mini', mini); });
       pill.querySelector('.x').addEventListener('click', (e) => { e.stopPropagation(); send({ type: 'setPaused', value: true }); });
       document.documentElement.appendChild(host);
@@ -614,9 +662,19 @@
         clearTimeout(toastEl._t); toastEl._t = setTimeout(() => { toastEl.hidden = true; }, 5000);
       },
       hideFor(h) { hidden = h; show(); },
+      /** The cheering cat (owner, 16 Dec 2026): every 10 questions answered in a row. Never in screenshots (hideFor). */
+      cheer(n) {
+        if (!IS_TOP) return;
+        mount(); if (!cheerEl) return;
+        const [head, sub] = CHEERS(n);
+        cheerEl.innerHTML = `${CAT_SVG}<span><b></b><small></small></span>`;
+        cheerEl.querySelector('b').textContent = head; cheerEl.querySelector('small').textContent = sub;
+        cheerEl.classList.remove('out'); cheerEl.hidden = false;
+        clearTimeout(cheerEl._t); cheerEl._t = setTimeout(hideCheer, 4500);
+      },
     };
   })();
-  setInterval(() => ui.update(), 1000);
+  setInterval(() => { ui.update(); cheerTick(); }, 1000);
 
   lastTick = now(); lastInput = now();
   // ---------------- timers ----------------

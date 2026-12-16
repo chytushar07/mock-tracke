@@ -2,7 +2,8 @@
 
 /* Mock Tracker design tokens: shadcn/ui-style neutrals (zinc) with one pink accent, the look of motion-primitives and
    animate-ui. Components use these through Tailwind (bg-background, text-muted-foreground, border-border …). */
-@custom-variant dark (&:where(.dark, .dark *));
+/* the page's own attribute, not a .dark class: a host page (claude.ai) can't switch it behind our back */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 :root {
   --background: oklch(0.985 0 0);
@@ -26,7 +27,7 @@
   --radius: 0.875rem;
   color-scheme: light;
 }
-.dark {
+:root[data-theme=dark] {
   --background: oklch(0.141 0.005 285.8);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.18 0.006 285.9);

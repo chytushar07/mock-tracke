@@ -46,3 +46,7 @@ $('copylog').onclick = async () => {
   setTimeout(() => { $('copylog').textContent = 'Copy full log (to send to Claude)'; }, 2500);
 };
 refresh(); setInterval(refresh, 1500);
+
+// the cheering cat on practice pages (on unless switched off here)
+chrome.storage.local.get('cheerOff', (v) => { $('cheer').checked = !v?.cheerOff; });
+$('cheer').onchange = () => chrome.storage.local.set({ cheerOff: !$('cheer').checked });

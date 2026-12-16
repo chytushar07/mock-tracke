@@ -63,7 +63,7 @@ export function useTheme(): ['light' | 'dark', () => void] {
   const sys = useMedia('(prefers-color-scheme: dark)');
   const [pref, setPref] = React.useState<string>(() => { try { return localStorage.getItem('mt-theme') || ''; } catch { return ''; } });
   const theme = (pref || (sys ? 'dark' : 'light')) as 'light' | 'dark';
-  React.useLayoutEffect(() => { document.documentElement.classList.toggle('dark', theme === 'dark'); }, [theme]);
+  React.useLayoutEffect(() => { document.documentElement.dataset.theme = theme; document.documentElement.style.colorScheme = theme; }, [theme]);
   const toggle = () => { const n = theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('mt-theme', n); } catch { /* ignore */ } setPref(n); };
   return [theme, toggle];
 }

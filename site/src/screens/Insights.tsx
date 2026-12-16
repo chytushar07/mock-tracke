@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { EmptyState } from '@/components/EmptyState';
 import { Clock } from 'lucide-react';
 import { Icon } from '@/components/Icon';
 import { motion, AnimatePresence } from 'motion/react';
@@ -30,7 +31,7 @@ export function Insights() {
   const maxP = Math.max(1, ...rows.map((r) => r.priority));
   const sortBy = (k: string) => setSt((p) => (p.sort === k ? { ...p, dir: -p.dir } : { ...p, sort: k, dir: ['sec', 'topic', 'accuracy', 'smoothed'].includes(k) ? 1 : -1 }));
   const timing = tv.filter((t) => !sec || t.name === sec);
-  if (!ov.sessions) return <Card className="p-8 text-center text-sm text-muted-foreground">Insights appear once you have practised a few questions.</Card>;
+  if (!ov.sessions) return <EmptyState title="No insights yet" text="Insights appear once you have practised a few questions: topics, timing, common mistakes and your weekly trend." />;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end gap-3">

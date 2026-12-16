@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { EmptyState } from '@/components/EmptyState';
 import { AnimatePresence, motion } from 'motion/react';
 import { AnimatedGroup } from '@/components/motion-primitives/animated-group';
 import { Spotlight } from '@/components/motion-primitives/spotlight';
@@ -18,7 +19,7 @@ export function Sessions({ go }: { go: (s: Screen) => void }) {
   const [open, setOpen] = React.useState<number | null>(null);
   React.useEffect(() => setOpen(null), [sid]);
   const wide = useMedia('(min-width: 1024px)');
-  if (!sessions.length) return <Card className="p-8 text-center text-sm text-muted-foreground">No sessions yet. They appear once the extension has recorded some practice.</Card>;
+  if (!sessions.length) return <EmptyState title="No sessions yet" text="Each practice section you do with the extension on shows up here, question by question." />;
   const cell = open == null ? null : v?.cells.find((c: any) => c.m.i === open);
   const options = sessions.map((r: any) => ({ value: r.meta.sid, label: `${String(r.meta.startUtc || '').slice(0, 10)} · ${r.meta.exam || ''} ${r.meta.section || ''} · ${r.meta.mock || r.meta.platform || ''}${r.level === 'core' ? ' (backup)' : ''}` }));
   return (

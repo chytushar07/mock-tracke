@@ -6,6 +6,8 @@ import { GlowEffect } from '@/components/motion-primitives/glow-effect';
 import { TextEffect } from '@/components/motion-primitives/text-effect';
 import { Button, Passcode } from '@/components/ui';
 import { Cat } from '@/components/Cat';
+import { Sun, Moon } from 'lucide-react';
+import { useTheme } from '@/core/react';
 
 /** "Who's studying?": each person's history, folder and Drive space stay apart. Passcodes prevent mix-ups (not security). */
 export function SignIn({ onDone }: { onDone: (name: string) => void }) {
@@ -14,6 +16,7 @@ export function SignIn({ onDone }: { onDone: (name: string) => void }) {
   const [err, setErr] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [scope, animate] = useAnimate();
+  const [theme, toggleTheme] = useTheme();
   const submit = async (c = code) => {
     if (!name) { setErr('Choose your name first.'); return; }
     setBusy(true);
@@ -23,6 +26,7 @@ export function SignIn({ onDone }: { onDone: (name: string) => void }) {
   };
   return (
     <div id="who" className="relative grid min-h-dvh place-items-center overflow-hidden bg-background px-4 py-10">
+      <button type="button" onClick={toggleTheme} aria-label="Switch light or dark" className="absolute top-4 right-4 z-10 grid size-9 place-items-center rounded-full border bg-card text-muted-foreground shadow-xs transition-colors hover:text-foreground">{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_50%_at_50%_0%,color-mix(in_oklch,var(--brand)_14%,transparent),transparent)]" />
       <motion.div initial={{ opacity: 0, y: 16, filter: 'blur(6px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} transition={{ type: 'spring', stiffness: 150, damping: 25 }} className="relative w-full max-w-sm">
         <Cat className="relative z-10 mx-auto -mb-6 h-32 w-36" hearts={false} title="A cat waving hello" />

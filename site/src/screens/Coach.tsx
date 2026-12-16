@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { Cat } from '@/components/Cat';
+import { EmptyState } from '@/components/EmptyState';
 import { Sparkles, Copy, Check } from 'lucide-react';
 import { Icon } from '@/components/Icon';
 import { AnimatePresence, motion } from 'motion/react';
@@ -35,7 +37,7 @@ export function Coach({ go }: { go: (s: Screen) => void }) {
     try { await navigator.clipboard.writeText(p); setCopied(true); setTimeout(() => setCopied(false), 1800); core.setReportNote(`Prompt copied (${Math.round(p.length / 1024)} KB). Paste it into a new chat on claude.ai.`); }
     catch { core.showReport('Copying was blocked here. Use "Write report" instead, or copy from a browser that allows it.'); }
   };
-  if (!sessions.length) return <Card className="p-8 text-center text-sm text-muted-foreground">The coach needs at least one recorded session.</Card>;
+  if (!sessions.length) return <EmptyState title="Nothing to coach yet" text="The coach needs at least one recorded session. Practise with the extension on and come back." />;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end gap-3">
@@ -57,7 +59,7 @@ export function Coach({ go }: { go: (s: Screen) => void }) {
             <AnimatePresence mode="wait">
               {s.report.working && !s.report.text ? <motion.div key="w" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}><ShimmeringText text="Claude is reading this section against your whole history…" className="text-sm" /></motion.div>
                 : s.report.text ? <motion.div key={s.report.text.slice(0, 40)} initial={{ opacity: 0, y: 6, filter: 'blur(4px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}><Markdown md={s.report.text} /></motion.div>
-                : <motion.p key="e" className="text-sm text-muted-foreground">No report for this session yet.</motion.p>}
+                : <motion.div key="e" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex items-center gap-3 text-sm text-muted-foreground"><Cat className="h-12 w-14 shrink-0" hearts={false} waving={false} title="A cat waiting for the report" />No report for this session yet. Press Write report, or copy the prompt.</motion.div>}
             </AnimatePresence>
           </div>
           {reports.length > 0 && (

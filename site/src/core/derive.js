@@ -35,7 +35,10 @@ export function overview(H) {
   const exams = new Set(Object.keys(agg.byExamSection).map((k) => k.split('|')[0]));
   const split = Object.entries(agg.byExamSection).filter(([, v]) => v.n).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => { const [ex, sec] = k.split('|'); return { key: k, name: `${exams.size > 1 ? ex + ' ' : ''}${secLabel(sec)}`, n: v.n, accuracy: v.accuracy }; });
   const target = H.target ?? DEFAULT_TARGET;
-  return { sessions: all.length, questions: nQ, accuracy: tot.w ? tot.acc / tot.w : null, split, projection: projection(H.liveScores(), target), target, agg };
+  // average time on a question you answered (recovered rows have no timing; unanswered ones are left out)
+  const times = []; for (const { m } of H.rows()) if (!m.noTiming && m.final != null && m.final !== '' && m.timeMs > 0) times.push(m.timeMs);
+  const avgMs = times.length ? times.reduce((a, b) => a + b, 0) / times.length : null;
+  return { avgMs, timedN: times.length, sessions: all.length, questions: nQ, accuracy: tot.w ? tot.acc / tot.w : null, split, projection: projection(H.liveScores(), target), target, agg };
 }
 
 // ---------- topics, timing, next steps ----------

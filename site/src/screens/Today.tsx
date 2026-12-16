@@ -31,19 +31,25 @@ export function Today({ go, streak }: { go: (s: Screen) => void; streak: any }) 
   const empty = ov.sessions === 0;
   return (
     <div className="space-y-5">
-      <div>
+      <div className="flex items-center gap-3 sm:gap-4">
+       {!empty && <motion.div initial={{ opacity: 0, scale: 0.6, rotate: -8 }} animate={{ opacity: 1, scale: 1, rotate: 0 }} transition={{ type: 'spring', stiffness: 260, damping: 16, delay: 0.1 }} className="shrink-0">
+        <Cat className="h-16 w-[4.5rem] sm:h-[4.6rem] sm:w-20" hearts={streak.doneToday} title="The Mock Tracker cat saying hello" />
+       </motion.div>}
+       <div className="min-w-0">
         <TextEffect as="h1" per="word" preset="fade-in-blur" className="text-[28px] leading-tight font-semibold tracking-tight sm:text-[34px]">{`${hello()}, ${state.profile}`}</TextEffect>
         <p className="mt-1 text-sm text-muted-foreground">{empty ? (state.loaded ? 'Your practice shows up here once the extension has recorded some.' : 'Loading your history…') : nx.steps.length ? 'Here is where you stand and what to work on next.' : 'Here is where you stand.'}</p>
+       </div>
       </div>
       <Alerts onLaptops={() => { keep('settings-open', ['laptops']); go('settings'); }} />
       {empty ? <Empty loaded={state.loaded} /> : (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-[1.3fr_1fr_1fr] lg:grid-rows-2">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-[1.3fr_1fr_1fr_1fr] lg:grid-rows-2">
             <Pop i={0} className="col-span-2 lg:col-span-1 lg:row-span-2"><StreakCard s={streak} className="h-full" /></Pop>
             <Pop i={1}><Kpi id="kpi-questions" label="Questions practised" value={ov.questions} tip="Every question the extension recorded, counting each attempt." /></Pop>
             <Pop i={2}><Kpi id="kpi-acc" label="Right" value={ov.accuracy == null ? null : Math.round(ov.accuracy * 100)} suffix="%" tip="Share right of the questions whose correct answer is known (disputed keys left out)." /></Pop>
-            <Pop i={3}><Kpi id="kpi-sessions" label="Practice sessions" value={ov.sessions} tip="Sections recorded: a long run is saved in parts of 15 questions." /></Pop>
-            <Pop i={4}><Kpi id="kpi-score" label={ov.projection ? `Expected score · target ${ov.target}` : 'Expected exam score'} value={ov.projection?.projected ?? null} tip={ov.projection ? 'The average of your last three official GMAT practice exams.' : 'Needs an official GMAT practice exam: add one under Practice test scores.'} /></Pop>
+            <Pop i={3}><Kpi id="kpi-avg" label="Avg time per question" value={ov.avgMs == null ? null : Math.round(ov.avgMs / 1000)} format="time" tip={`Average over the ${ov.timedN.toLocaleString()} questions you answered. The GMAT allows about 2:09 in Quant, 1:57 in Verbal and 2:15 in Data Insights.`} /></Pop>
+            <Pop i={4}><Kpi id="kpi-sessions" label="Practice sessions" value={ov.sessions} tip="Sections recorded: a long run is saved in parts of 15 questions." /></Pop>
+            <Pop i={5} className="col-span-2"><Kpi id="kpi-score" label={ov.projection ? `Expected score · target ${ov.target}` : 'Expected exam score'} value={ov.projection?.projected ?? null} tip={ov.projection ? 'The average of your last three official GMAT practice exams.' : 'Needs an official GMAT practice exam: add one under Practice test scores.'} /></Pop>
           </div>
           <div id="kpi-split" className="flex flex-wrap gap-2">
             {ov.split.map((x) => <span key={x.key} className="rounded-full border bg-card px-3 py-1 text-xs shadow-xs"><b className="font-semibold">{x.name}</b><span className="text-muted-foreground"> · {x.n} questions{x.accuracy == null ? '' : ` · ${pct(x.accuracy)} right`}</span></span>)}
@@ -57,13 +63,13 @@ export function Today({ go, streak }: { go: (s: Screen) => void; streak: any }) 
   );
 }
 
-function Kpi({ id, label, value, suffix = '', tip }: { id: string; label: string; value: number | null; suffix?: string; tip: string }) {
+function Kpi({ id, label, value, suffix = '', tip, format }: { id: string; label: string; value: number | null; suffix?: string; tip: string; format?: 'time' }) {
   return (
     <Card className="group h-full overflow-hidden p-5">
       <Spotlight className="from-foreground/10 via-foreground/5 to-transparent blur-xl" size={180} />
       <Tip content={tip}><p className="relative w-fit cursor-help text-xs font-medium tracking-wide text-muted-foreground uppercase decoration-dotted underline-offset-4 group-hover:underline">{label}</p></Tip>
       <div className="relative mt-2 text-3xl font-semibold tracking-tight tabular-nums">
-        <b id={id} className="font-semibold" data-value={value ?? ''}>{value == null ? '–' : <><CountingNumber number={value} fromNumber={0} thousandSeparator="," transition={{ stiffness: 90, damping: 50 }} />{suffix}</>}</b>
+        <b id={id} className="font-semibold" data-value={value ?? ''}>{value == null ? '–' : format === 'time' ? <>{`${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`}<span className="ml-1 text-base font-medium text-muted-foreground">min</span></> : <><CountingNumber number={value} fromNumber={0} thousandSeparator="," transition={{ stiffness: 90, damping: 50 }} />{suffix}</>}</b>
       </div>
     </Card>
   );

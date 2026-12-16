@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { EmptyState } from '@/components/EmptyState';
 import { Search } from 'lucide-react';
 import { Icon } from '@/components/Icon';
 import { MorphingDialog, MorphingDialogTrigger, MorphingDialogContainer, MorphingDialogContent, MorphingDialogClose, MorphingDialogTitle, MorphingDialogSubtitle, MorphingDialogImage } from '@/components/motion-primitives/morphing-dialog';
@@ -32,7 +33,7 @@ export function Questions() {
   const counts: Record<string, number> = {}; for (const r of list) counts[r.status] = (counts[r.status] || 0) + 1;
   const pages = Math.max(1, Math.ceil(list.length / PAGE)); const page = Math.min(f.page, pages - 1);
   const nAtt = rows.reduce((a: number, r: any) => a + r.attempts.length, 0);
-  if (!raw.length) return <Card className="p-8 text-center text-sm text-muted-foreground">Your questions appear here once the extension has recorded some practice.</Card>;
+  if (!raw.length) return <EmptyState title="No questions yet" text="Every question you practise appears here with its picture, your answers and the correct one." />;
   return (
     <div id="bankband" className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
