@@ -17,4 +17,4 @@ jobs:
       - name: Codec copies are in sync
         run: node scripts/sync-codec.mjs && git diff --exit-code -- extension/codec web/codec
       - name: Website build is up to date (site/ -> web/)
-        run: cd site && npm ci --no-audit --no-fund && npx tsc --noEmit && npx vite build && cd .. && git status --porcelain -- web && test -z "$(git status --porcelain -- web)"
+        run: cd site && npm ci --no-audit --no-fund && npx tsc --noEmit && npm run build && cd .. && git status --porcelain -- web && test -z "$(git status --porcelain --untracked-files=all -- web)"
