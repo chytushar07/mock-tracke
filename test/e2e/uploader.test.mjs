@@ -27,7 +27,7 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
     if (u.pathname === '/drive-config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end("export const GOOGLE_CLIENT_ID=''; export const AUTO_SYNC_MINUTES=5; export const UPLOAD_URL='https://script.google.com/macros/s/TEST/exec';"); }
     const p = path.join(ROOT, u.pathname.replace(/^\/$/, '/index.html'));
     if (!p.startsWith(ROOT) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'content-type': p.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' }); fs.createReadStream(p).pipe(res);
+    res.writeHead(200, { 'content-type': p.endsWith('.js') ? 'text/javascript' : p.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8' }); fs.createReadStream(p).pipe(res);
   });
   await new Promise((r) => srv.listen(8768, '127.0.0.1', r));
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true });
@@ -68,13 +68,16 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
     const pick0 = window.showDirectoryPicker; window.showDirectoryPicker = async () => { sessionStorage.setItem('chosen', '1'); window.__folderChosen = true; return pick0(); };
   }, b64);
 
+  const nav = async (pg, s) => { await pg.click(`[data-nav="${s}"]`); await pg.waitForTimeout(500); };
+  const signIn = async (pg, name, code) => { await pg.waitForSelector('#who'); await pg.click(`button[data-id="${name}"]`); await pg.keyboard.type(code); await pg.waitForSelector('#who', { state: 'detached' }); };
+  const readLog = async (pg) => { await nav(pg, 'settings'); await pg.getByRole('button', { name: /Activity log/ }).click(); const t = await pg.textContent('#actlog'); await nav(pg, 'today'); return t; };
   await page.goto('http://127.0.0.1:8768/');
-  await page.waitForFunction(() => !document.querySelector('#drivelink').hidden); // connected: the Drive link shows
+  await page.waitForSelector('#drivelink'); // connected: the Drive link shows
   await page.click('#remember');
   // recordings from before names were added belong to the signed-in person (first to sync on this computer)
   await page.waitForFunction(() => /^Synced/.test(document.querySelector('#syncmsg').textContent) && /3 new/.test(document.querySelector('#syncmsg').textContent), null, { timeout: 20000 });
   assert.match(await page.textContent('#syncmsg'), /3 new · 0 updated · 0 already in Drive/);
-  const lg = await page.textContent('#actlog');
+  const lg = await readLog(page);
   assert.match(lg, /Page opened as Tushar/); assert.match(lg, /Sync \(by you\): reading folder "MockTracker"/);
   assert.match(lg, /Drive backup: 3 file\(s\) checked, 0 already in Drive, 3 to send/); assert.match(lg, /\/Q1\.png → new/);
   assert.deepEqual(gas.files().filter((f) => !/bin-seen/.test(f)), [`/MockTracker/Tushar/${S}.png`, `/MockTracker/Tushar/${S}/Q1.png`, `/MockTracker/Tushar/${S}/index.html`, `/MockTracker/Tushar/index/${S.slice(0, 7).replace('/', '-')}.json`, '/MockTracker/Tushar/index/revs.json'].sort());
@@ -93,26 +96,26 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   assert.ok(gas.files().some((f) => /^\/MockTracker\/Tushar\/_versions\/index \(v1 \d{4}-\d{2}-\d{2}\)\.html$/.test(f)), gas.files().join('\n'));
   // Settings & help → Laptops shows each laptop's pulse
   gas.post(JSON.stringify({ name: 'Tushar', code: '0705', action: 'pulse', device: 'dev12345abcd', data: { at: new Date().toISOString(), version: '0.6.6', paused: false, browser: 'Chrome/131', open: [{ status: 'recording', section: 'Verbal', lastActivity: new Date().toISOString() }], outbox: { waiting: 2, oldest: new Date(Date.now() - 7200000).toISOString() }, drive: { error: 'Drive answered 503' }, recentSaves: [], log: [{ at: new Date().toISOString(), level: 'warn', kind: 'drive', msg: 'Drive backup waiting' }] } }));
-  await page.evaluate(() => { document.querySelector('#settings details').open = true; });
+  await nav(page, 'settings'); await page.getByRole('button', { name: 'Laptops' }).click();
   await page.waitForFunction(() => /Recording now: Verbal/.test(document.querySelector('#laptops').textContent), null, { timeout: 15000 });
   assert.match(await page.textContent('#laptops'), /2 file\(s\) waiting for Google Drive.*Drive answered 503/);
   // and the page warns at the top, without opening anything
-  await page.reload();
-  await page.waitForSelector('#lapwarn:not([hidden])', { timeout: 20000 });
+  await page.goto('http://127.0.0.1:8768/#today');
+  await page.waitForSelector('#lapwarn', { timeout: 20000 });
   assert.match(await page.textContent('#lapwarn'), /2 file\(s\) waiting for Google Drive since 2 h ago \(Drive answered 503\)/);
   assert.equal(preflights, 0, 'simple requests only'); assert.equal(googleSignIn, 0, 'nobody signs in to Google');
   assert.equal(await page.isVisible('#drivelink'), true);
   // reload on the laptop: everything is read from the folder, nothing downloaded from Drive
   const posts0 = posts; actions.length = 0;
   await page.reload();
-  await page.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg').dataset.info || '')), null, { timeout: 20000 });
+  await page.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg')?.dataset.info || '')), null, { timeout: 20000 });
   assert.match(await page.getAttribute('#storemsg', 'data-info'), /2 file\(s\) in Drive, 2 read from this laptop, 0 downloaded now/);
-  await page.waitForFunction(() => document.querySelector('#kpi-sessions').textContent === '1', null, { timeout: 20000 });
+  await page.waitForFunction(() => document.querySelector('#kpi-sessions')?.dataset.value === '1', null, { timeout: 20000 });
   assert.ok(!actions.some((a) => a === 'get' || a === 'put'), 'no downloads or uploads: ' + actions);
   // she sets a topic; it is kept in Drive too
-  await page.evaluate(() => document.querySelectorAll('details.fold').forEach((d) => (d.open = true))); await page.locator('#sheet .q').first().click();
-  await page.selectOption('#qdetail select', { index: 2 });
-  await page.click('#qdetail button');
+  await nav(page, 'sessions'); await page.locator('#sheet .q').first().click();
+  await page.click('#qdetail [aria-label="Correct topic"]'); await page.getByRole('option').nth(2).click();
+  await page.locator('#qdetail button', { hasText: 'Save topic' }).click();
   await page.waitForFunction(() => /set by you/.test(document.querySelector('#qdetail').textContent), null, { timeout: 5000 });
   await page.waitForTimeout(2500);
   const saved = JSON.parse(gas.post(JSON.stringify({ name: 'Tushar', code: '0705', action: 'getState' }))).state;
@@ -124,23 +127,22 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   const errors2 = []; p2.on('pageerror', (e) => errors2.push(String(e)));
   await p2.route('https://script.google.com/**', (route) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: gas.post(route.request().postData()) }));
   await p2.goto('http://127.0.0.1:8768/');
-  await p2.click('.who-name:text("Tushar")'); await p2.fill('#who-code', '0705'); await p2.click('#who-form button[type=submit]');
-  await p2.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg').dataset.info || '')), null, { timeout: 20000 });
+  await signIn(p2, 'Tushar', '0705');
+  await p2.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg')?.dataset.info || '')), null, { timeout: 20000 });
   // the section (all the data) comes now; the question picture only when it comes on screen
   assert.match(await p2.getAttribute('#storemsg', 'data-info'), /2 file\(s\) in Drive, 1 downloaded now, 1 picture\(s\) load as you scroll/);
-  assert.equal(await p2.textContent('#kpi-sessions'), '1');
-  await p2.evaluate(() => document.querySelectorAll('details.fold').forEach((d) => (d.open = true)));
-  await p2.locator('#bank').scrollIntoViewIfNeeded();
+  assert.equal(await p2.getAttribute('#kpi-sessions', 'data-value'), '1');
+  await nav(p2, 'questions');
   await p2.waitForFunction(() => { const im = document.querySelector('#bank img'); return im && im.src.startsWith('blob:') && im.naturalWidth > 0; }, null, { timeout: 15000 });
-  await p2.evaluate(() => document.querySelectorAll('details.fold').forEach((d) => (d.open = true))); await p2.locator('#sheet .q').first().click();
-  assert.match(await p2.textContent('#qdetail'), /set by you/, 'her topic came back from Drive');
+  await nav(p2, 'sessions'); await p2.locator('#sheet .q').first().click();
+  await p2.waitForFunction(() => /set by you/.test(document.querySelector('#qdetail').textContent), null, { timeout: 5000 }); // her topic came back from Drive
   // next visit: nothing downloaded again; a file deleted in Drive disappears
   gas.trash(/^Q1\.png$/);
-  await p2.reload();
-  await p2.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg').dataset.info || '')), null, { timeout: 20000 });
+  await p2.goto('http://127.0.0.1:8768/#today'); await p2.reload();
+  await p2.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg')?.dataset.info || '')), null, { timeout: 20000 });
   assert.match(await p2.getAttribute('#storemsg', 'data-info'), /1 file\(s\) in Drive, 1 kept from your last visit, 0 downloaded now/);
   // the laptop still has the binned picture: it is not uploaded again
-  const m3 = await page.textContent('#syncmsg');
+  await nav(page, 'today'); const m3 = await page.textContent('#syncmsg');
   await page.click('#syncnow');
   await page.waitForFunction((p) => { const t = document.querySelector('#syncmsg').textContent; return t !== p && /^Synced/.test(t); }, m3, { timeout: 20000 });
   assert.match(await page.textContent('#syncmsg'), /0 new · 0 updated · 3 already in Drive/);
@@ -149,8 +151,8 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   const p3 = await (await browser.newContext()).newPage();
   await p3.route('https://script.google.com/**', (route) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: gas.post(route.request().postData()) }));
   await p3.goto('http://127.0.0.1:8768/');
-  await p3.click('.who-name:text("Siddhi")'); await p3.fill('#who-code', '0507'); await p3.click('#who-form button[type=submit]');
-  await p3.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg').dataset.info || '')), null, { timeout: 20000 });
+  await signIn(p3, 'Siddhi', '0507');
+  await p3.waitForFunction(() => /comes from Google Drive/.test((document.querySelector('#storemsg')?.dataset.info || '')), null, { timeout: 20000 });
   assert.match(await p3.getAttribute('#storemsg', 'data-info'), /0 file\(s\) in Drive/);
   assert.deepEqual(errors2, []);
 });

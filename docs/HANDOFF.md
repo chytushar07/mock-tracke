@@ -65,7 +65,8 @@ Code layout:
 |---|---|
 | `codec/` | The shared heart. `mtpng.js` (PNG format: encode/decode, pixel fallback, file names, question images), `metrics.js` (per-question numbers and error patterns), `events.js` (event types), `history.js` (in-memory history, aggregates, labels, `tidy`, `isNoise`). **Edit here only**, then run `node scripts/sync-codec.mjs`, which copies it to `extension/codec/` and `web/codec/` and builds `extension/adapters.js` from `adapters.json`. CI checks the copies match. |
 | `extension/` | MV3 extension: `manifest.json`, `content.js` (page side), `background.js` (service worker), `popup.html/js`, `guard.js` (exam guard), `adapters.json` (site settings, data only, also fetched daily from GitHub), `README-adapters.md`. |
-| `web/` | The website: `index.html`, `app.js`, `profiles.js` (sign-in), `names.js` (file name rules), `uploader.js` (send to the Drive script), `drivestore.js` (read from the Drive script), `drive.js` (old Google sign-in path), `drive-config.js` (URLs/IDs), `privacy.html`, `codec/` (copy). |
+| `site/` | **The website's source** (since 16 Dec 2026): React 19 + Motion + Tailwind v4, real components from motion-primitives (copied into `site/src/components/motion-primitives`, MIT) and animate-ui (`@animate-ui/react` from npm). `src/core/core.js` = all data logic (folder sync, Drive, Claude, scores, laptops); `src/core/derive.js` = what each screen shows; `src/screens/*` = Today, Sessions, Questions, Insights, Coach, Settings, SignIn; `src/components/Cat.tsx` (the cat), `Celebration.tsx`, `StreakCard.tsx`. `npm run build` writes `web/index.html` + `web/assets/`. |
+| `web/` | The website as served: built `index.html` + `assets/` (from `site/`), plus the modules the build bundles and tests import: `profiles.js` (sign-in), `names.js` (file name rules), `uploader.js` (send to the Drive script), `drivestore.js` (read from the Drive script), `drive.js` (old Google sign-in path), `drive-config.js` (URLs/IDs), `privacy.html`, `codec/` (copy). |
 | `apps-script/` | `Code.gs` (the Drive script) and `README.md` (deploy and update steps). |
 | `scripts/` | `sync-codec.mjs`, `export.mjs` (developer export to CSV/JSONL), `skeleton-to-html.mjs` (diagnostic outline → HTML). |
 | `test/` | `unit/`, `independent/` (black-box tests written by a separate tester agent from SPEC only), `e2e/` (real Chrome with the real extension, the website, a fake Drive), `fake-site/` (fake mock pages incl. a GMAT Club clone under `gc/`), `fixtures/sites/`. |
@@ -221,7 +222,7 @@ A Google Apps Script web app that **runs as the owner** ("Execute as: Me", "Who 
 
 ### 6.1 Two copies
 - **GitHub Pages** (main use): folder sync, Drive (via the script), profiles, Claude through an Anthropic API key pasted under Settings (kept in this browser, sent only to api.anthropic.com) or "Copy prompt".
-- **claude.ai copy** (artifact): Claude through the user's claude.ai account (`sample` capability), history in the artifact database (`db`, collection `data/users/<uid>` for Tushar, `data/users/<uid>/people/<name>` for others). It **can't** read local folders or reach Google (sandbox), so you add images by hand there. Republish with `publish_files` from `web/` (the files changed: `index.html`, `app.js`, `profiles.js`, `names.js`, `codec/*`).
+- **claude.ai copy** (artifact): Claude through the user's claude.ai account (`sample` capability), history in the artifact database (`db`, collection `data/users/<uid>` for Tushar, `data/users/<uid>/people/<name>` for others). It **can't** read local folders or reach Google (sandbox), so you add images by hand there. Republish with `publish_files` (mode `replace`) from `web/`: `index.html` and every file in `web/assets/` (hashed names change each build).
 
 ### 6.2 Sign-in ("Who's studying?")
 - Shown on first visit, after a cache clear and after **Switch user**. The name + passcode are checked by SHA-256 in `web/profiles.js`, then remembered in `localStorage['mt-profile']`.
@@ -244,16 +245,17 @@ Folder sync also uploads new and changed files to Drive, through `uploader.js`.
 - A file Mock Tracker didn't make stops sync with a **big red box** listing the files (rename, remove, or "Skip these files"). `desktop.ini`, `Thumbs.db` and part-downloads are ignored.
 - Another person's folder is never synced into yours.
 
-### 6.4 What the page shows
-- **Header:** questions attempted, accuracy, sessions, answer changes per question, and a chip per section (e.g. "Verbal 152 · 76%", "Quant 56 · 75%").
-- **Your recordings:** a status line, buttons, the Drive link, "Add images by hand" (folded).
-- **Question bank:** one card per question (grouped by fingerprint), with all attempts, picture, result pill, topic, subtopic, difficulty, time, changes, date. Filters: search, exam, section, topic, difficulty, result, sort. The headline count follows the filters ("54 of 203"). The detail view has the picture, options, answer and explanation behind "Show answer", the timeline, and topic correction.
-- **Section view:** an OMR-style sheet of bubbles (filled = right, crossed = wrong, dashed = no key, empty = skipped, pink line = time), and the question timeline.
-- **Score line and Timing** (SPEC §10): typed-in mock scores (GMAT Focus scale, official vs other provider), projection from the last 3 official mocks with range, gap to target (default 745), trend, weakest section; timing per section vs GMAT pace (45 min for 21/23/20 questions), over-pace share, accuracy fast vs slow, sinks, last 5 vs rest. Scores live with labels/reports (browser, Drive state, claude.ai db doc `scores`).
-- **Coach's report** (Claude), with earlier reports kept.
-- **Topics costing you the most marks:** "Adjusted" shrinks small samples toward the section average. Ranked by estimated marks lost. "Why wrong" bar: didn't know / time (sink, rush, skipped) / changed away from the right answer.
-- **Error patterns. Weekly accuracy. "Problems in your recordings"** (only when there are problems, with "Report on GitHub").
-- **Settings & help** (folded): Claude key, **Ask for a change** (becomes a GitHub issue, with an optional screen recording and files), and **Activity log** (copy/download/clear; every Drive load, folder read, uploaded file with its result, error and page error).
+### 6.4 What the page shows (screens, since 16 Dec 2026)
+Separate screens with a floating dock at the bottom (animate-ui BottomNavigation) and an animated hand-over between them (motion-primitives TransitionPanel). The screen is in the address (`#today`, `#sessions`, `#questions`, `#insights`, `#coach`, `#settings`). Light/dark follows the computer, with a sun/moon button in the top bar (remembered as `mt-theme`).
+- **Sign-in:** the waving cat over a glowing card, names with a sliding highlight, a 4-box passcode (animate-ui input-otp).
+- **Today:** greeting, red/amber alerts (files Mock Tracker didn't make; laptop problems), streak card (sliding number, border light while alive, 14-day bars), stats (counting numbers, tooltips), section chips, **What to work on next**, **Practice test scores** (projection, chart, add/delete, target), **Your recordings** (folder, Drive, add images by hand).
+- **Sessions:** pick a session; one tile per question (result, answer → key, time bar, changes); the question's full story in a side panel (desktop) or a dialog (phone), with "Save topic".
+- **Questions:** the question bank: search + filters (Radix selects), cards that morph into the detail view (motion-primitives MorphingDialog); pictures load from Drive as cards come near the screen; 24 per page.
+- **Insights:** section tabs (gliding highlight), sortable/filterable topics table (Marks lost, Why wrong), time per question, common mistakes, weekly trend, problems in recordings.
+- **Coach:** Claude's report for a session (copy prompt / write), earlier reports; topic labelling and answer-key checks.
+- **Settings:** accordion: Recordings & Drive (+ pages the extension couldn't read), Laptops (fetched each time it opens), Claude key, Ask for a change, Activity log, Account.
+- **Celebration:** every 100 new questions since the last one (per person, per browser: `mt:celebrated:<name>`), a dialog with the animated cat (CSS-only SVG), a counting "+N", confetti, totals and streak. `?celebrate` in the address previews it.
+- Size: first visit ≈ 242 KB compressed (React DOM and Motion are most of it); the other screens load on first open (3–5 KB each).
 
 ### 6.5 Making the numbers right (learned from Siddhi's real data, 2026-12-12)
 - **Junk is left out** (`History.isNoise`, applied when the website reads images and on load from the claude.ai database): the tracker's own pages, blank frames, and recordings with ≤2 questions and nothing answered (unless stopped by hand). Pictures of skipped questions *inside* real sessions are kept.
@@ -305,7 +307,7 @@ node --test test/e2e/e2e-v2.test.mjs                                    # extens
 3. Update `AGENTS.md` **Status and Log** (required by `CLAUDE.md`).
 4. Commit with the attribution lines and push to `main`. Pages updates in about a minute.
 5. Extension: nothing to copy. Both laptops pull the new release themselves (SPEC §8.2).
-6. Republish the claude.ai copy if `web/` changed.
+6. Website: `cd site && npm ci && npm run build` (writes `web/`), commit `web/` too (CI fails if it's out of date), then republish the claude.ai copy.
 7. If `Code.gs` changed, ask the owner to paste and deploy a **New version**.
 
 ### 7.3 Reading the data yourself

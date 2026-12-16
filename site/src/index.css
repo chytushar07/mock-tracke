@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+/* Mock Tracker design tokens: shadcn/ui-style neutrals (zinc) with one pink accent, the look of motion-primitives and
+   animate-ui. Components use these through Tailwind (bg-background, text-muted-foreground, border-border …). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: oklch(0.985 0 0);
+  --foreground: oklch(0.21 0.006 285.9);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.21 0.006 285.9);
+  --popover: oklch(1 0 0);
+  --muted: oklch(0.967 0.001 286.4);
+  --muted-foreground: oklch(0.552 0.016 285.9);
+  --accent: oklch(0.967 0.001 286.4);
+  --border: oklch(0.92 0.004 286.3);
+  --input: oklch(0.92 0.004 286.3);
+  --ring: oklch(0.705 0.015 286.1);
+  --primary: oklch(0.21 0.006 285.9);
+  --primary-foreground: oklch(0.985 0 0);
+  --brand: oklch(0.592 0.249 0.584);  /* pink-600 */
+  --brand-soft: oklch(0.97 0.02 350);
+  --right: oklch(0.63 0.17 149);
+  --wrong: oklch(0.6 0.22 25);
+  --warn: oklch(0.75 0.16 70);
+  --radius: 0.875rem;
+  color-scheme: light;
+}
+.dark {
+  --background: oklch(0.141 0.005 285.8);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.18 0.006 285.9);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.21 0.006 285.9);
+  --muted: oklch(0.24 0.006 286);
+  --muted-foreground: oklch(0.705 0.015 286.1);
+  --accent: oklch(0.274 0.006 286);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 13%);
+  --ring: oklch(0.552 0.016 285.9);
+  --primary: oklch(0.92 0.004 286.3);
+  --primary-foreground: oklch(0.21 0.006 285.9);
+  --brand: oklch(0.718 0.202 349.8);  /* pink-400 */
+  --brand-soft: oklch(0.28 0.07 350);
+  --right: oklch(0.77 0.17 152);
+  --wrong: oklch(0.7 0.19 22);
+  --warn: oklch(0.8 0.15 75);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
+  --color-good: var(--right);
+  --color-wrong: var(--wrong);
+  --color-warn: var(--warn);
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 4px);
+  --radius-lg: calc(var(--radius) - 2px);
+  --radius-xl: var(--radius);
+  --radius-2xl: calc(var(--radius) + 6px);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html { -webkit-tap-highlight-color: transparent; }
+  body { @apply bg-background text-foreground antialiased; font-feature-settings: "ss01", "cv11"; }
+  ::selection { background: color-mix(in oklch, var(--brand) 25%, transparent); }
+}
+
+/* the animated cat (celebration, sign-in) */
+@keyframes cat-bob { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-4px) } }
+@keyframes cat-blink { 0%, 92%, 100% { transform: scaleY(1) } 95% { transform: scaleY(0.1) } }
+@keyframes cat-wave { 0%, 100% { transform: rotate(0deg) } 20% { transform: rotate(-24deg) } 40% { transform: rotate(8deg) } 60% { transform: rotate(-20deg) } 80% { transform: rotate(4deg) } }
+@keyframes cat-tail { 0%, 100% { transform: rotate(-8deg) } 50% { transform: rotate(14deg) } }
+@keyframes cat-ear { 0%, 86%, 100% { transform: rotate(0) } 90% { transform: rotate(-12deg) } 94% { transform: rotate(4deg) } }
+@keyframes cat-heart { 0% { transform: translate(0, 0) scale(0.4); opacity: 0 } 15% { opacity: 1 } 100% { transform: translate(var(--hx, 0px), -70px) scale(1.1); opacity: 0 } }
+.cat .bob { animation: cat-bob 2.4s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 100%; }
+.cat .eye { animation: cat-blink 4.2s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+.cat .paw { animation: cat-wave 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: 30% 90%; }
+.cat .tail { animation: cat-tail 1.8s ease-in-out infinite; transform-box: fill-box; transform-origin: 0% 90%; }
+.cat .ear-l { animation: cat-ear 5s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 100%; }
+.cat .heart { animation: cat-heart 2.2s ease-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+@media (prefers-reduced-motion: reduce) { .cat * { animation: none !important; } }
+@keyframes mt-indet { 0% { transform: translateX(-100%) } 100% { transform: translateX(300%) } }

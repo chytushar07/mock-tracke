@@ -21,7 +21,7 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
     if (u.pathname === '/drive-config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end("export const GOOGLE_CLIENT_ID='test.apps.googleusercontent.com'; export const AUTO_SYNC_MINUTES=5; export const UPLOAD_URL='';"); }
     const p = path.join(ROOT, u.pathname.replace(/^\/$/, '/index.html'));
     if (!p.startsWith(ROOT) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'content-type': p.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' }); fs.createReadStream(p).pipe(res);
+    res.writeHead(200, { 'content-type': p.endsWith('.js') ? 'text/javascript' : p.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8' }); fs.createReadStream(p).pipe(res);
   });
   await new Promise((r) => srv.listen(8767, '127.0.0.1', r));
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true });
@@ -74,10 +74,11 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   });
 
   await page.goto('http://127.0.0.1:8767/');
-  await page.waitForSelector('#driveconnect:not([hidden])');
+  const readLog = async () => { await page.click('[data-nav="settings"]'); await page.waitForTimeout(400); await page.getByRole('button', { name: /Activity log/ }).click(); const t = await page.textContent('#actlog'); await page.click('[data-nav="today"]'); await page.waitForTimeout(400); return t; };
+  await page.waitForSelector('#driveconnect');
   await page.evaluate(() => { window.__msgs = []; new MutationObserver(() => window.__msgs.push(document.querySelector('#syncmsg').textContent)).observe(document.querySelector('#syncmsg'), { childList: true, characterData: true, subtree: true }); });
   await page.click('#driveconnect'); // first: sign in to Google
-  await page.waitForFunction(() => /connected/.test(document.querySelector('#driveconnect').textContent), null, { timeout: 20000 });
+  await page.waitForSelector('#drivelink', { timeout: 20000 }); // connected: the button gives way to the Drive link
   // a wrong folder is refused and not remembered; "Change folder" lets you choose again
   await page.evaluate(() => { window.__pickWrong = true; });
   await page.click('#remember');
@@ -85,16 +86,18 @@ test('sync: folder -> dashboard -> Drive, no duplicates, changed file becomes a 
   assert.equal(uploads.length, 0);
   await page.evaluate(() => { window.__pickWrong = false; });
   await page.click('#remember'); // then: choose again (the button stays until a folder is accepted); a file Mock Tracker did not make stops everything
-  await page.waitForSelector('#strangers:not([hidden])', { timeout: 20000 });
+  await page.waitForSelector('#strangers', { timeout: 20000 });
   assert.match(await page.textContent('#strangerlist'), /my notes\.png/);
-  assert.match(await page.textContent('#actlog'), /older file\(s\) with no name on them are now Siddhi's on this computer/);
-  assert.match(await page.textContent('#actlog'), /WARN  Sync stopped: files Mock Tracker did not make: my notes\.png/);
-  assert.match(await page.textContent('#actlog'), /Folder "Pictures" refused/);
+  assert.doesNotMatch(await page.textContent('#strangerlist'), /desktop\.ini/, 'Windows system files are ignored');
+  const lg = await readLog();
+  assert.match(lg, /older file\(s\) with no name on them are now Siddhi's on this computer/);
+  assert.match(lg, /WARN  Sync stopped: files Mock Tracker did not make: my notes\.png/);
+  assert.match(lg, /Folder "Pictures" refused/);
   assert.doesNotMatch(await page.textContent('#strangerlist'), /desktop\.ini/, 'Windows system files are ignored');
   assert.equal(uploads.length, 0, 'nothing uploaded while stopped');
   await page.click('#strangerskip'); // skip it -> loads the dashboard and backs up
   await page.waitForFunction(() => /^Synced/.test(document.querySelector('#syncmsg').textContent), null, { timeout: 20000 });
-  assert.equal(await page.textContent('#kpi-sessions'), '1', 'dashboard loaded the section from the folder');
+  assert.equal(await page.getAttribute('#kpi-sessions', 'data-value'), '1', 'dashboard loaded the section from the folder');
   const m1 = await page.textContent('#syncmsg');
   assert.match(m1, /3 new · 0 updated · 2 already in Drive/, m1);
   assert.deepEqual(uploads.sort(), ['Q1.png', 'links.txt', '2026-12-11_101500_GMAT_gmatclub.com_GMAT-Club-practice_Quant_ab12cd34.png', 'sync-index.json'].sort(), 'the duplicate copy was not uploaded');
