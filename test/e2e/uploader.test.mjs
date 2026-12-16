@@ -69,7 +69,7 @@ test('uploader: no Google sign-in, files go to MockTracker/<name>/, duplicates s
   }, b64);
 
   const nav = async (pg, s) => { await pg.click(`[data-nav="${s}"]`); await pg.waitForTimeout(500); };
-  const signIn = async (pg, name, code) => { await pg.waitForSelector('#who'); await pg.click(`button[data-id="${name}"]`); await pg.keyboard.type(code); await pg.waitForSelector('#who', { state: 'detached' }); };
+  const signIn = async (pg, name, code) => { await pg.waitForSelector('#who'); await pg.click(`button[data-id="${name}"]`); await pg.waitForFunction(() => document.activeElement?.id === 'who-code'); await pg.keyboard.type(code); await pg.waitForSelector('#who', { state: 'detached' }); };
   const readLog = async (pg) => { await nav(pg, 'settings'); await pg.getByRole('button', { name: /Activity log/ }).click(); const t = await pg.textContent('#actlog'); await nav(pg, 'today'); return t; };
   await page.goto('http://127.0.0.1:8768/');
   await page.waitForSelector('#drivelink'); // connected: the Drive link shows

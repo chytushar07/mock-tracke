@@ -40,7 +40,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   await page.goto('http://127.0.0.1:8766/');
   const nav = async (s) => { await page.click(`[data-nav="${s}"]`); await page.waitForTimeout(500); };
   const choose = async (label, option) => { await page.click(`[aria-label="${label}"]`); await page.getByRole('option', { name: option, exact: true }).click(); await page.waitForTimeout(200); };
-  const signIn = async (name, code) => { await page.click(`button[data-id="${name}"]`); await page.keyboard.type(code); };
+  const signIn = async (name, code) => { await page.click(`button[data-id="${name}"]`); await page.waitForFunction(() => document.activeElement?.id === 'who-code'); await page.keyboard.type(code); };
   // who is studying: a wrong passcode is refused, the right one opens that person's dashboard
   await page.waitForSelector('#who');
   await signIn('Siddhi', '0705');

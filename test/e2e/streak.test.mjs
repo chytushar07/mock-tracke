@@ -28,7 +28,7 @@ test('streak card shows days in a row; 100+ new questions are celebrated once', 
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('http://127.0.0.1:8769/');
-  await page.waitForSelector('#who'); await page.click('button[data-id="Siddhi"]'); await page.keyboard.type('0507');
+  await page.waitForSelector('#who'); await page.click('button[data-id="Siddhi"]'); await page.waitForFunction(() => document.activeElement?.id === 'who-code'); await page.keyboard.type('0507');
   await page.waitForSelector('#who', { state: 'detached' });
   await page.evaluate(() => localStorage.setItem('mt:celebrated:Siddhi', JSON.stringify({ count: 20, at: new Date(Date.now() - 3 * 864e5).toISOString() })));
   const upload = () => page.setInputFiles('#files', fs.readdirSync(dir).map((f) => path.join(dir, f)));
