@@ -14,6 +14,7 @@ const PATTERN = { second_guess: 'Changed a right answer to a wrong one', rush: '
 // ---------- who is using the dashboard: friends share one Google + one Claude account, so each name keeps its own space ----------
 import { currentProfile, currentCode, askProfile, logout, PROFILES } from './profiles.js';
 import { checkNames } from './names.js';
+const alsoTags = (q, main) => { const o = History.topicTags(q?.tags || []).filter((t) => t !== main).slice(0, 3); return o.length ? ` (also ${o.join(', ')})` : ''; }; // GMAT Club gives several topic tags
 const PROFILE = currentProfile() || await askProfile();
 {
   const who = document.getElementById('whoami');
@@ -438,7 +439,7 @@ function renderSheet() {
 }
 function showQuestion(r, m, q, lab) {
   const d = $('#qdetail'); d.textContent = '';
-  d.append(el('h3', null, `Question ${m.label}${lab.topic ? ' · ' + lab.topic : ''}${lab.subtopic ? ' · ' + lab.subtopic : ''}${lab.difficulty ? ' · ' + lab.difficulty : ''}`));
+  d.append(el('h3', null, `Question ${m.label}${lab.topic ? ' · ' + lab.topic : ''}${lab.subtopic ? ' · ' + lab.subtopic : ''}${alsoTags(q, lab.subtopic)}${lab.difficulty ? ' · ' + lab.difficulty : ''}`));
   const facts = [['Total time on this question', mmss(m.timeMs)], ['Time before your first answer', m.readMs == null ? '—' : mmss(m.readMs)], ['Times you opened it', m.visits], ['Answers you picked, in order', m.trail.length ? m.trail.map(ansText).join(' → ') : 'none'], ['Your final answer', ansText(m.final)], ['Correct answer', m.answer == null ? 'not known yet' : ansText(m.answer)], ['Options you paused on', m.hoverOpts.length ? m.hoverOpts.map(ansText).join(', ') : 'none'], ['Time away from the test window', mmss(m.focusLostMs)], ['Time with no activity', mmss(m.idleMs)]];
   const dl = el('dl'); for (const [k, v] of facts) dl.append(el('dt', null, k), el('dd', null, v)); d.append(dl);
   if (m.patterns.length) d.append(el('p', 'tags', m.patterns.map((p) => PATTERN[p] || p).join(' · ')));
@@ -1008,7 +1009,7 @@ function renderBank() {
 function openQuestion(r) {
   const dlg = $('#qdialog'), body = $('#qdialog-body'); body.textContent = '';
   body.append(el('h3', null, `${r.exam} ${r.section} · Q${r.q.label ?? r.q.i + 1} · ${STATUS[r.status]}`));
-  body.append(el('p', 'muted', [r.topic, r.subtopic, r.difficulty, r.rec.meta?.mock, r.date ? new Date(r.date).toLocaleString() : ''].filter(Boolean).join(' · ')));
+  body.append(el('p', 'muted', [r.topic, r.subtopic ? r.subtopic + alsoTags(r.q, r.subtopic) : null, r.difficulty, r.rec.meta?.mock, r.date ? new Date(r.date).toLocaleString() : ''].filter(Boolean).join(' · ')));
   if (r.img) { const im = el('img', 'shot'); im.src = r.img; im.alt = 'Screenshot of the question as you saw it'; body.append(im); }
   else if (r.lazy) body.append(lazyImg(r.lazy, 'shot', 'Screenshot of the question as you saw it'));
   const facts = [['Your final answer', ansText(r.m.final)], ['Correct answer', (r.m.answer ?? r.q.answer) == null ? 'not known yet' : ansText(r.m.answer ?? r.q.answer)], ['Answers you picked, in order', (r.m.trail || []).map(ansText).join(' → ') || 'none'], ['Total time on this question', mmss(r.m.timeMs)], ['Time before your first answer', r.m.readMs == null ? '—' : mmss(r.m.readMs)], ['Times you opened it', r.m.visits ?? '—']];

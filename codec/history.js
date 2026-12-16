@@ -105,12 +105,28 @@ export class History {
 
   /** Fills what the page did not say clearly: GMAT question type from the title ("… : Sentence Correction (SC)",
    *  even when cut short) or its tags, the section from its questions, and drops a "passage" that is a forum profile box. */
+  /** A question's GMAT Club tags without sources and notes ("Kaplan", "OG 2024", "Other", "Debatable OA"…), most specific first:
+   *  "Combinations, Probability" → Probability; "Geometry, Probability" → Probability; "Fractions and Ratios, Mixture Problems" → Mixture. */
+  static topicTags(tags) {
+    const META = /^(Other|Kaplan|Manhattan|Veritas|Princeton|Magoosh|Math Revolution|e-?GMAT|Target Test Prep|LSAT|Experts' Global|Questions from Experts|Competition Questions|GMAT Club Tests|GMAT Prep|GMAT Paper Tests|GMATPrep|Official Guide|OG\b|Quant Review|Verbal Review|Data Insights Review|\d+ Series|Debatable OA|Math Related|Non-Math Related|Must or Could be True|Fresh Meat|Retired|Source|Level)/i;
+    const SPECIFIC = /^(Absolute Values?|Combinations?|Coordinate (Plane|Geometry)|Distance and Speed|Work and Rate|Min-Max|Mixture|Overlapping Sets|Probability|Remainders|Roots|Sequences|Inequalities|Exponents|Functions|Graphs and Illustrations|Multiples and Factors|Percent|Fractions and Ratios|Statistics|Interest|Profit|Digits|Primes?|Divisibility|Decimals|Quadratic|Polygons|Triangles|Circles|Lines|Rectangles|Solid Geometry|Even|Odd|Positive|Ages?|Weighted Averages?|Venn|Number Line|Simple|Compound|Weaken|Strengthen|Assumption|Inference|Conclusion|Evaluate|Bold ?Face|Resolve|Paradox|Method of Reasoning|Logical Flaw|Must be True|Similar Reasoning|Complete the Passage|Cause and Effect|Modifiers|Parallelism|Pronouns|Subject Verb|Verb Tense|Comparisons|Punctuation|Subjunctive|Use of Being|Idioms|Meaning|Grammatical|Adjectives|Clauses|Conjunctions|Word Problems|Algebra|Number Properties|Geometry|Arithmetic|Tables|Graphs|Main Idea|Detail|Tone|Application|Two-?Part|Multi-Source|Table Analysis|Graphics)/i;
+    const BROAD = [/^(Arithmetic)$/i, /^(Word Problems|Algebra|Number Properties|Geometry|Grammatical\/Rhetorical Construction|Idioms\/Diction\/Redundancy|Meaning\/Logical Predication|Tables|Graphs)$/i,
+      /^(Statistics and Sets Problems|Fractions and Ratios|Percent and Interest Problems|Exponents|Roots|Inequalities|Multiples and Factors|Combinations|Functions and Custom Characters|Adjectives and Adverbs|Clauses|Conjunctions)/i];
+    const rank = (t) => { if (!SPECIFIC.test(t)) return 9; for (let i = 0; i < BROAD.length; i++) if (BROAD[i].test(t)) return [3, 2, 1][i]; return 0; }; // unknown words (book names…) last
+    const seen = new Set(), out = [];
+    for (const t of tags) { const x = String(t || '').trim(); if (!x || META.test(x) || seen.has(x.toLowerCase())) continue; seen.add(x.toLowerCase()); out.push(x); }
+    return out.map((t, i) => [t, rank(t), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((x) => x[0]);
+  }
+
   static tidy(rec) {
     const TYPES = [[/^Sentenc|\(SC\)/, 'Sentence Correction', 'Verbal'], [/^Critical|\(CR\)/, 'Critical Reasoning', 'Verbal'], [/^Reading|\(RC\)/, 'Reading Comprehension', 'Verbal'],
       [/^Problem|\(PS\)/, 'Problem Solving', 'Quant'], [/^Data Suf|\(DS\)/, 'Data Sufficiency', 'Data Insights'], [/^(Multi-Source|Table Analysis|Graphics|Two-Part|Graphs and Tables)|\((MSR|TA|GI|TPA|G&T)\)/i, 'Data Insights', 'Data Insights']];
     const SC_TAGS = /^(Modifiers|Parallelism|Idioms\/Diction|Comparisons|Pronouns|Subject Verb Agreement|Verb Tense\/Form|Grammatical\/Rhetorical|Adjectives and Adverbs|Meaning\/Logical Predication|Conjunctions|Clauses|Punctuation)/;
     const votes = {};
     for (const q of rec.questions || []) {
+      if (Array.isArray(q.tags) && q.tags.length && (!q.subtopic || q.tags.includes(q.subtopic))) { // GMAT Club lists tags A→Z: the first is not the main one
+        const subs = History.topicTags(q.tags); q.subtopic = subs[0] || null; if (subs.length > 1) q.subtopics = subs;
+      }
       if (q.passage && /\bKudos:|\bJoined:|\bPosts:|\bExpert\b[\s\S]{0,40}\bGMAT\b/.test(q.passage)) delete q.passage;
       let sec = null;
       const suffix = String(q.title || '').split(' : ').pop();
