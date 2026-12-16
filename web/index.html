@@ -22,6 +22,34 @@ button,select,input{font:inherit}button{min-height:44px;border-radius:8px;border
 button:focus-visible,select:focus-visible,label:focus-within{outline:3px solid var(--omr);outline-offset:2px}button:disabled{opacity:.5;cursor:default}
 .primary{background:var(--omr);color:#fff;border-color:var(--omr);font-weight:600}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* streak card (header) */
+.streak{margin-top:8px;padding:10px 14px 9px;border-radius:14px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);width:max-content;max-width:100%;display:grid;gap:7px}
+.streak-top{display:flex;align-items:center;gap:8px;font-size:14px}.streak-n b{font:700 22px/1 "IBM Plex Sans Condensed",sans-serif;margin-right:3px}
+.streak-best{margin-left:auto;padding-left:14px;font-size:12px;opacity:.85}
+.flame{width:24px;height:24px;display:grid;place-items:center}.flame svg{width:24px;height:24px;fill:rgba(255,255,255,.45)}.flame .core{fill:rgba(255,255,255,.25)}
+.streak.lit .flame svg{fill:#ffd166;filter:drop-shadow(0 0 6px rgba(255,209,102,.7))}.streak.lit .flame .core{fill:#fff3c4}
+.streak.lit .flame{animation:flicker 2.4s ease-in-out infinite;transform-origin:50% 90%}
+@keyframes flicker{0%,100%{transform:scale(1) rotate(0)}30%{transform:scale(1.07,.96) rotate(-3deg)}60%{transform:scale(.96,1.06) rotate(2deg)}}
+.streak-bars{display:grid;grid-template-columns:repeat(14,10px);gap:4px;height:28px;align-items:end}
+.streak-bars i{display:block;height:var(--h);border-radius:3px;background:rgba(255,255,255,.28)}.streak-bars i.on{background:#fff}
+.streak-bars i.today{outline:2px solid #ffd166;outline-offset:1px}
+.streak-note{font-size:12px;opacity:.9}.streak.risk .streak-note{font-weight:600;color:#fff3c4}
+@media(prefers-reduced-motion:reduce){.streak.lit .flame{animation:none}}
+/* celebration */
+#cheer{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:16px;background:rgba(27,12,22,.55);backdrop-filter:blur(3px);opacity:0;transition:opacity .35s}
+#cheer.in{opacity:1}#cheer.out{opacity:0}#cheer canvas{position:fixed;inset:0;pointer-events:auto}
+.cheer-card{position:relative;width:min(440px,100%);background:var(--bg);color:var(--ink);border-radius:22px;padding:28px 26px 22px;text-align:center;box-shadow:0 24px 80px rgba(194,24,91,.35);transform:translateY(24px) scale(.94);transition:transform .55s cubic-bezier(.2,1.4,.4,1)}
+#cheer.in .cheer-card{transform:none}
+.cheer-badge{position:relative;width:132px;height:132px;margin:-74px auto 10px;border-radius:50%;background:radial-gradient(circle at 30% 25%,#ff8fab,#c2185b 70%);color:#fff;display:grid;place-content:center;box-shadow:0 10px 30px rgba(194,24,91,.45)}
+.cheer-ring{position:absolute;inset:-8px;border-radius:50%;border:3px dashed #ffd166;animation:spin 9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.cheer-plus{font:700 40px/1 "IBM Plex Sans Condensed",sans-serif;font-variant-numeric:tabular-nums}.cheer-unit{font-size:13px;opacity:.9;margin-top:2px}
+.cheer-card h2{font-size:clamp(26px,5vw,32px);margin:6px 0 10px;color:var(--omr)}.cheer-card p{margin:0 0 8px;color:var(--ink)}
+.cheer-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0 12px}.cheer-stats div{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:10px 4px}
+.cheer-stats b{display:block;font:700 24px/1.1 "IBM Plex Sans Condensed",sans-serif;color:var(--omr)}.cheer-stats span{font-size:12px;color:var(--muted)}
+.cheer-tail{font-weight:600}.cheer-since{font-size:12px;color:var(--muted)!important}.cheer-card button{margin-top:8px;width:100%;font-size:17px}
+@media(prefers-reduced-motion:reduce){.cheer-ring{animation:none}.cheer-card{transition:none}}
 </style></head><body>
 
 <style>
@@ -43,7 +71,7 @@ img.waiting{min-height:140px;background:linear-gradient(90deg,var(--line),transp
   <input id="who-code" type="password" inputmode="numeric" maxlength="8" placeholder="Passcode" aria-label="Passcode">
   <button type="submit" class="primary">Open my dashboard</button><p id="who-err" aria-live="polite"></p></form></div>
 <header class="band"><div class="wrap">
-  <div class="who"><h1>Mock Tracker</h1><div id="whoami" hidden>Signed in as <b></b><button type="button">Switch user</button></div></div>
+  <div class="who"><h1>Mock Tracker</h1><div id="whoami" hidden>Signed in as <b></b><button type="button">Switch user</button></div><div id="streak" hidden></div></div>
   <div class="kpis" aria-live="polite">
     <div class="kpi"><b id="kpi-score">–</b><span id="kpi-score-note">expected exam score</span></div>
     <div class="kpi"><b id="kpi-questions">0</b><span>questions practised</span></div>

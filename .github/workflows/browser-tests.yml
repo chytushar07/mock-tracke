@@ -27,7 +27,7 @@ jobs:
           npx --prefix /opt/npm-tools playwright install-deps chromium
       - run: node scripts/sync-codec.mjs
       - name: Website
-        run: for f in web uploader drive; do node --test --test-reporter=spec "test/e2e/$f.test.mjs"; done
+        run: for f in web uploader drive streak; do node --test --test-reporter=spec "test/e2e/$f.test.mjs"; done
       - name: Extension (basics, site settings, Drive, internet drop, Data Insights, progress saves)
         run: for f in e2e sites ext-drive offline di checkpoint; do node --test --test-reporter=spec "test/e2e/$f.test.mjs"; done
       - name: Extension (v0.2+ features, about 10 minutes)

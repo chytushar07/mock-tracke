@@ -14,6 +14,7 @@ const PATTERN = { second_guess: 'Changed a right answer to a wrong one', rush: '
 // ---------- who is using the dashboard: friends share one Google + one Claude account, so each name keeps its own space ----------
 import { currentProfile, currentCode, askProfile, logout, PROFILES } from './profiles.js';
 import { checkNames } from './names.js';
+import { computeStreak, renderStreak, maybeCelebrate } from './streak.js';
 const alsoTags = (q, main) => { const o = History.topicTags(q?.tags || []).filter((t) => t !== main).slice(0, 3); return o.length ? ` (also ${o.join(', ')})` : ''; }; // GMAT Club gives several topic tags
 const PROFILE = currentProfile() || await askProfile();
 {
@@ -380,6 +381,7 @@ function render() {
   const nQ = all.reduce((s, r) => s + r.questions.length, 0);
   $('#kpi-sessions').textContent = all.length.toLocaleString();
   $('#kpi-questions').textContent = nQ.toLocaleString();
+  { const st = computeStreak(all); renderStreak($('#streak'), st); if (all.length && currentProfile()) maybeCelebrate(currentProfile(), st, { force: /[?&#]celebrate\b/.test(location.href) }); }
   const agg = H.aggregates();
   const tot = Object.values(agg.byExamSection).reduce((a, v) => ({ n: a.n + v.n, acc: a.acc + (v.accuracy ?? 0) * v.n, w: a.w + (v.accuracy == null ? 0 : v.n) }), { n: 0, acc: 0, w: 0 });
   $('#kpi-acc').textContent = tot.w ? pct(tot.acc / tot.w) : '–';
