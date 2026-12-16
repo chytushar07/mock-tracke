@@ -36,9 +36,13 @@ export function overview(H) {
   const split = Object.entries(agg.byExamSection).filter(([, v]) => v.n).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => { const [ex, sec] = k.split('|'); return { key: k, name: `${exams.size > 1 ? ex + ' ' : ''}${secLabel(sec)}`, n: v.n, accuracy: v.accuracy }; });
   const target = H.target ?? DEFAULT_TARGET;
   // average time on a question you answered (recovered rows have no timing; unanswered ones are left out)
-  const times = []; for (const { m } of H.rows()) if (!m.noTiming && m.final != null && m.final !== '' && m.timeMs > 0) times.push(m.timeMs);
+  const times = [], bySec = {};
+  for (const { rec, m } of H.rows()) if (!m.noTiming && m.final != null && m.final !== '' && m.timeMs > 0) { times.push(m.timeMs); const k = secLabel(rec.meta.section); (bySec[k] ||= []).push(m.timeMs); }
   const avgMs = times.length ? times.reduce((a, b) => a + b, 0) / times.length : null;
-  return { avgMs, timedN: times.length, sessions: all.length, questions: nQ, accuracy: tot.w ? tot.acc / tot.w : null, split, projection: projection(H.liveScores(), target), target, agg };
+  // per section, against the exam's time per question (GMAT Focus: 45 min for 21 / 23 / 20 questions)
+  const PACE = { Quant: 129, Verbal: 117, 'Data Insights': 135 };
+  const avgBySection = Object.entries(bySec).sort((a, b) => b[1].length - a[1].length).map(([name, t]) => ({ name, n: t.length, avgS: t.reduce((a, b) => a + b, 0) / t.length / 1000, paceS: PACE[name] || null }));
+  return { avgMs, timedN: times.length, avgBySection, sessions: all.length, questions: nQ, accuracy: tot.w ? tot.acc / tot.w : null, split, projection: projection(H.liveScores(), target), target, agg };
 }
 
 // ---------- topics, timing, next steps ----------

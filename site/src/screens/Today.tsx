@@ -10,7 +10,7 @@ import { Recordings, Alerts } from '@/components/Recordings';
 import { ScoreChart } from '@/components/charts';
 import { Cat } from '@/components/Cat';
 import { useCore, useDerived, keep, type Screen } from '@/core/react';
-import { overview, nextView, pct, SEC_NAME } from '@/core/derive';
+import { overview, nextView, pct, mmss, SEC_NAME } from '@/core/derive';
 import { cn } from '@/lib/utils';
 
 const hello = () => { const h = new Date().getHours(); return h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
@@ -47,7 +47,9 @@ export function Today({ go, streak }: { go: (s: Screen) => void; streak: any }) 
             <Pop i={0} className="col-span-2 lg:col-span-1 lg:row-span-2"><StreakCard s={streak} className="h-full" /></Pop>
             <Pop i={1}><Kpi id="kpi-questions" label="Questions practised" value={ov.questions} tip="Every question the extension recorded, counting each attempt." /></Pop>
             <Pop i={2}><Kpi id="kpi-acc" label="Right" value={ov.accuracy == null ? null : Math.round(ov.accuracy * 100)} suffix="%" tip="Share right of the questions whose correct answer is known (disputed keys left out)." /></Pop>
-            <Pop i={3}><Kpi id="kpi-avg" label="Avg time per question" value={ov.avgMs == null ? null : Math.round(ov.avgMs / 1000)} format="time" tip={`Average over the ${ov.timedN.toLocaleString()} questions you answered. The GMAT allows about 2:09 in Quant, 1:57 in Verbal and 2:15 in Data Insights.`} /></Pop>
+            <Pop i={3}><Kpi id="kpi-avg" label="Avg time per question" value={ov.avgMs == null ? null : Math.round(ov.avgMs / 1000)} format="time"
+              sub={ov.avgBySection.length > 1 ? <span className="flex flex-wrap gap-x-2">{ov.avgBySection.map((x) => <span key={x.name} className={x.paceS && x.avgS > x.paceS ? 'text-wrong' : ''}>{x.name === 'Data Insights' ? 'DI' : x.name} {mmss(x.avgS * 1000)}</span>)}</span> : undefined}
+              tip={`Average over the ${ov.timedN.toLocaleString()} questions you answered. ${ov.avgBySection.map((x) => `${x.name}: ${mmss(x.avgS * 1000)} over ${x.n}${x.paceS ? ` (exam pace ${mmss(x.paceS * 1000)})` : ''}`).join('. ')}. Well under the exam's pace and getting many wrong can mean rushing.`} /></Pop>
             <Pop i={4}><Kpi id="kpi-sessions" label="Practice sessions" value={ov.sessions} tip="Sections recorded: a long run is saved in parts of 15 questions." /></Pop>
             <Pop i={5} className="col-span-2"><Kpi id="kpi-score" label={ov.projection ? `Expected score · target ${ov.target}` : 'Expected exam score'} value={ov.projection?.projected ?? null} tip={ov.projection ? 'The average of your last three official GMAT practice exams.' : 'Needs an official GMAT practice exam: add one under Practice test scores.'} /></Pop>
           </div>
@@ -63,14 +65,15 @@ export function Today({ go, streak }: { go: (s: Screen) => void; streak: any }) 
   );
 }
 
-function Kpi({ id, label, value, suffix = '', tip, format }: { id: string; label: string; value: number | null; suffix?: string; tip: string; format?: 'time' }) {
+function Kpi({ id, label, value, suffix = '', tip, format, sub }: { id: string; label: string; value: number | null; suffix?: string; tip: string; format?: 'time'; sub?: React.ReactNode }) {
   return (
     <Card className="group h-full overflow-hidden p-5">
       <Spotlight className="from-foreground/10 via-foreground/5 to-transparent blur-xl" size={180} />
       <Tip content={tip}><p className="relative w-fit cursor-help text-xs font-medium tracking-wide text-muted-foreground uppercase decoration-dotted underline-offset-4 group-hover:underline">{label}</p></Tip>
       <div className="relative mt-2 text-3xl font-semibold tracking-tight tabular-nums">
-        <b id={id} className="font-semibold" data-value={value ?? ''}>{value == null ? '–' : format === 'time' ? <>{`${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`}<span className="ml-1 text-base font-medium text-muted-foreground">min</span></> : <><CountingNumber number={value} fromNumber={0} thousandSeparator="," transition={{ stiffness: 90, damping: 50 }} />{suffix}</>}</b>
+        <b id={id} className="font-semibold" data-value={value ?? ''}>{value == null ? '–' : format === 'time' ? <>{`${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`}</> : <><CountingNumber number={value} fromNumber={0} thousandSeparator="," transition={{ stiffness: 90, damping: 50 }} />{suffix}</>}</b>
       </div>
+      {sub && <div className="relative mt-1.5 text-xs text-muted-foreground tabular-nums">{sub}</div>}
     </Card>
   );
 }
