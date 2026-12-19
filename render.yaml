@@ -1,0 +1,21 @@
+# Render blueprint for the Mock Tracker MCP server (mcp/README.md). Free plan; no build step, no dependencies.
+services:
+  - type: web
+    name: mock-tracker-mcp
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: node --version
+    startCommand: node mcp/server.mjs
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: TZ
+        value: Asia/Kolkata # streak days and session dates in Indian time, as on the laptops
+      - key: MCP_TOKEN
+        generateValue: true # the secret part of the connector URL: https://<service>.onrender.com/mcp/<MCP_TOKEN>
+      - key: MT_PEOPLE
+        sync: false # entered once in Render: Siddhi:<passcode>,Tushar:<passcode>
