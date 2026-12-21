@@ -169,11 +169,10 @@
     const container = AD.question ? q1(AD.question) : null;
     const opt = findOptions(container || (label ? commonAncestorScope(label.el) : null));
     let scope = container || (opt.els.length ? (label?.el ? commonAncestor(label.el, opt.els[0]) : commonAncestor(opt.els[0], opt.els[opt.els.length - 1])?.parentElement) : null);
-    let tita = null, qnum = null;
+    let tita = null, qnum = null, multi = false;
     if (AD.parts && container) { // e.g. GMAT Club Data Insights: <select name="q1[s1]">, radios q1[s1..s3]
       let ctl = qa(AD.parts, container).filter((e) => /\[s\d+\]/.test(e.name || ''));
       const qnums = [...new Set(ctl.map((e) => +(e.name.match(/^q(\d+)\[/) || [])[1]).filter(Boolean))];
-      let multi = false;
       if (qnums.length > 1) { // e.g. GMAT Club MSR: q1[..], q2[..] in one box, one shown at a time (fieldset.gc-q-active)
         const active = q1('fieldset.gc-q-active', container) || qa('fieldset', container).find((f) => vis(f));
         const n = +((qa(AD.parts, active || container).find((e) => /^q\d+\[/.test(e.name || ''))?.name || '').match(/^q(\d+)\[/) || [])[1] || qnums[0];
@@ -195,7 +194,7 @@
     const marked = AD.mark ? !!q1(AD.mark) : null;
     const sharedFresh = shared && Date.now() - shared.at < 5000;
     const facts = pageFacts();
-    return { label, opt, tita, scope, marked, facts, qnum, section: facts?.section || findSection() || (sharedFresh ? shared.section || '' : '') };
+    return { label, opt, tita, scope, marked, facts, qnum, multi, section: facts?.section || findSection() || (sharedFresh ? shared.section || '' : '') };
   }
   // generic: search options near the label first (up to 6 ancestors), else whole page
   function commonAncestorScope(el) { if (!el) return null; let x = el; for (let k = 0; k < 6 && x; k++, x = x.parentElement) { const o = findOptions(x); if (o.els.length >= 2) return x; } return null; }
@@ -461,7 +460,14 @@
       S.qEl = qEl;
       const key = st.label.num != null ? 'n' + st.label.num : 't' + st.label.text;
       upsertQ(i, { key, title: st.label.num != null ? undefined : st.label.text, url: location.href.slice(0, 300), label: st.label.num != null ? String(st.label.num) : String(i - 999), type: st.opt.els.length ? 'mcq' : st.tita ? 'tita' : 'unknown', stem, options: optTexts }); // final only comes from answer events (keeps it across a resume)
-      const passage = findPassage(scope); if (passage) upsertQ(i, { passage });
+      // a passage or data set shared by several questions (SPEC §12): keep the active question's wording and options
+      if (st.multi && AD.prompt) {
+        const pr = q1(AD.prompt);
+        if (pr && txt(pr)) upsertQ(i, { prompt: txt(pr).slice(0, 2000), options: AD.promptOptions ? qa(AD.promptOptions).map((e) => txt(e).replace(/^\(?[A-H][).:]?\s+/, '').slice(0, 2000)) : [] });
+      }
+      const pe = AD.passage ? q1(AD.passage) : null;
+      const passage = pe ? txt(pe).slice(0, 30000) : AD.stem ? null : findPassage(scope); // with site settings, never guess (it found menus and forum posts)
+      if (passage) upsertQ(i, { passage });
       const s0 = S; captureImages(scope).then((imgs) => { if (S === s0 && imgs.length) upsertQ(i, { images: imgs }); });
     }
   }

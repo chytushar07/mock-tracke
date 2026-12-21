@@ -138,3 +138,27 @@ test('mcp: a restarted server reads its cached copy in Drive instead of every fi
   assert.equal(again.H.byId.size, 1); assert.equal(d.calls.filter((a) => a === 'get').length, gets, 'no file downloads after a restart');
   assert.equal(d.docs.get('Ben').size, 0, 'nothing saved for a person with no recordings');
 });
+
+test('mcp: older Reading Comprehension questions get their wording from the question picture, read once (SPEC §12)', async () => {
+  const d = await fakeDrive();
+  const A = d.files.get('Ann');
+  const passage = 'A made-up passage about lighthouse keepers and their logbooks. '.repeat(6);
+  const rc = await encodeSession({
+    meta: { sid: 'cccccccc-3', exam: 'GMAT', platform: 'gmatclub.com', mock: 'Fake practice', section: 'Verbal', startUtc: '2026-12-17T08:00:00Z', tzOffsetMin: 330, durationMs: 90000, ext: '0.6.9', adapter: 'gmatclub', strings: ['B'] },
+    questions: [{ i: 0, label: '1', fp: 'rc1', type: 'tita', title: 'Lighthouse keepers : Reading · Q1', topic: 'Reading Comprehension', tags: ['Long Passage'], stem: passage, options: [], final: 'B', answer: 'B', correct: true, passage: 'gmatclub\nFORUMS GMAT MBA RESOURCES DEALS' }],
+    events: [{ t: 0, type: EV.Q_ENTER, q: 0 }, { t: 60000, type: EV.TEXT, q: 0, arg: 0 }, { t: 90000, type: EV.Q_LEAVE, q: 0 }], cursor: [],
+  });
+  const base = '2026/12/2026-12-17_133000_GMAT_gmatclub.com_Fake_Verbal_cccccccc';
+  A.set(base + '.png', rc);
+  const html = '<div class="gc-q-item gc-q-type-rc"><div class="gc-q-questions"><fieldset class="gc-q-question gc-q-active" data-question="1"><div class="gc-q-prompt">The primary purpose of the passage is to</div><ul><li><label class="gc-q-option"><span class="gc-q-key">A</span><span class="gc-q-option-text">praise</span></label></li><li><label class="gc-q-option"><span class="gc-q-key">B</span><span class="gc-q-option-text">correct a view</span></label></li></ul></fieldset></div></div>';
+  A.set(base + '/Q1.png', await encodeQuestion({ meta: { sid: 'cccccccc-3' }, i: 0, question: { label: '1', title: 'Lighthouse keepers : Reading · Q1' }, metrics: {}, html: { question: html } }));
+  const mk = () => createStore({ url: 'https://script.test/exec', people: d.people, fetchImpl: d.fetchImpl, retryMs: 1 });
+  const call = async (store, name, args) => JSON.parse((await makeHandler(makeTools(store))({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result.content[0].text);
+  const q = await call(mk(), 'get_question', { person: 'Ann', qid: 'cccccccc-3:0' });
+  assert.equal(q.question, 'The primary purpose of the passage is to'); assert.deepEqual(q.options, ['A. praise', 'B. correct a view']);
+  assert.equal(q.passage.slice(0, 20), 'A made-up passage ab'); assert.equal(q.subtopic, 'Main idea / Purpose');
+  assert.ok(d.docs.get('Ann').get('mcp-prompts').prompts['cccccccc-3:0'], 'wording saved for the next start');
+  const gets = d.calls.filter((a) => a === 'get').length;
+  const again = await call(mk(), 'search_questions', { person: 'Ann', topic: 'Main idea' });
+  assert.equal(again.total, 1); assert.equal(d.calls.filter((a) => a === 'get').length, gets, 'a restart reads neither the picture nor the section again');
+});

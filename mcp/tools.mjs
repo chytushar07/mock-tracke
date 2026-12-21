@@ -117,7 +117,7 @@ export function makeTools(store) {
         let rows = bankRows(c.H, noCore).filter((r) => inRange(r.rec.meta, a));
         if (a.result) rows = rows.filter((r) => r.status === a.result);
         if (a.topic) rows = rows.filter((r) => norm(`${r.topic} ${r.subtopic}`).includes(norm(a.topic)));
-        if (a.text) { const t = norm(a.text); rows = rows.filter((r) => { const f = c.full.get(r.qid) || r.q; return norm([f.title, f.stem, f.passage, ...(f.options || []), ...(f.tags || [])].join(' ')).includes(t); }); }
+        if (a.text) { const t = norm(a.text); rows = rows.filter((r) => { const f = c.full.get(r.qid) || r.q; return norm([f.title, f.stem, f.prompt, r.q.prompt, f.passage, ...(f.options || []), ...(f.tags || [])].join(' ')).includes(t); }); }
         const g = groupQuestions(rows);
         const by = { newest: (x, y) => String(y.date).localeCompare(String(x.date)), oldest: (x, y) => String(x.date).localeCompare(String(y.date)), slowest: (x, y) => (y.m.timeMs || 0) - (x.m.timeMs || 0), changes: (x, y) => (y.m.changes || 0) - (x.m.changes || 0) };
         g.sort(by[a.sort || 'newest']);
@@ -137,7 +137,7 @@ export function makeTools(store) {
         const m = r.m;
         return {
           qid: a.qid, title: f.title || null, exam: r.exam, section: sectionOf(r.rec.meta), type: f.type || null, topic: r.topic, subtopic: r.subtopic, difficulty: r.difficulty, tags: f.tags || [],
-          question: f.stem || null, passage: f.passage || null, options: (f.options || []).map((o, i) => `${ansText(i)}. ${String(o).replace(new RegExp(`^\\(?${ansText(i)}[).:]?\\s+`), '')}`), parts: f.parts || undefined,
+          question: f.prompt || r.q.prompt || f.stem || null, passage: f.prompt || r.q.prompt ? (f.stem || f.passage || null) : (r.q.passage || null), options: ((f.options || []).length ? f.options : r.q.options || []).map((o, i) => `${ansText(i)}. ${String(o).replace(new RegExp(`^\\(?${ansText(i)}[).:]?\\s+`), '')}`), parts: f.parts || undefined,
           yourAnswer: ansText(m.final), correctAnswer: key(m.answer ?? f.answer), result: STATUS[r.status] || r.status,
           time: mmss(m.timeMs), beforeFirstAnswer: m.readMs == null ? null : mmss(m.readMs), timesOpened: m.visits ?? null, answerPath: (m.trail || []).map(ansText), changes: m.changes || 0,
           optionsPausedOn: (m.hoverOpts || []).map(ansText), idle: mmss(m.idleMs), awayFromTest: mmss(m.focusLostMs), patterns: m.patterns || [], markedForReview: !!m.marked,

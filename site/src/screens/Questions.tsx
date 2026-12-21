@@ -26,7 +26,7 @@ export function Questions() {
   const text = f.q.trim().toLowerCase();
   const list = React.useMemo(() => {
     const out = rows.filter((r: any) => (!f.exam || r.exam === f.exam) && (!f.section || r.section === f.section) && (!f.topic || r.topic === f.topic) && (!f.diff || r.difficulty === f.diff) && (!f.status || r.status === f.status)
-      && (!text || `${r.q.stem || ''} ${r.q.title || ''} ${(r.q.options || []).join(' ')} ${r.topic || ''} ${r.subtopic || ''}`.toLowerCase().includes(text)));
+      && (!text || `${r.q.stem || ''} ${r.q.prompt || ''} ${r.q.title || ''} ${(r.q.options || []).join(' ')} ${r.topic || ''} ${r.subtopic || ''}`.toLowerCase().includes(text)));
     const by: Record<string, (a: any, b: any) => number> = { newest: (a, b) => String(b.date).localeCompare(String(a.date)) || b.q.i - a.q.i, slowest: (a, b) => b.m.timeMs - a.m.timeMs, changes: (a, b) => (b.m.changes || 0) - (a.m.changes || 0), oldest: (a, b) => String(a.date).localeCompare(String(b.date)) };
     return out.sort(by[f.sort] || by.newest);
   }, [rows, f, text]);
@@ -130,8 +130,13 @@ function Detail({ r }: { r: any }) {
             <tbody>{r.attempts.map((a: any) => <tr key={a.qid} className="border-t"><td className="px-3 py-2">{a.date ? new Date(a.date).toLocaleString() : ''}</td><td className="px-3 py-2">{STATUS[a.status as keyof typeof STATUS]}</td><td className="px-3 py-2">{ansText(a.m.final)}</td><td className="px-3 py-2 text-right tabular-nums">{mmss(a.m.timeMs)}</td><td className="px-3 py-2">{(a.m.trail || []).map(ansText).join(' → ') || '—'}</td></tr>)}</tbody></table></div>
         </div>
       )}
-      {r.q.passage && <p className="max-h-60 overflow-auto rounded-xl border p-3 whitespace-pre-wrap">{r.q.passage}</p>}
-      {r.q.stem && <p className="whitespace-pre-wrap">{r.q.stem}</p>}
+      {r.q.prompt ? <>
+        {r.q.stem && <p className="max-h-60 overflow-auto rounded-xl border p-3 whitespace-pre-wrap">{r.q.stem}</p>}
+        <p className="font-medium whitespace-pre-wrap">{r.q.prompt}</p>
+      </> : <>
+        {r.q.passage && <p className="max-h-60 overflow-auto rounded-xl border p-3 whitespace-pre-wrap">{r.q.passage}</p>}
+        {r.q.stem && <p className="whitespace-pre-wrap">{r.q.stem}</p>}
+      </>}
       {(r.q.options || []).length > 0 && <ol className="list-[upper-alpha] space-y-1 pl-6">{r.q.options.map((o: string, i: number) => <li key={i}>{o}</li>)}</ol>}
       {r.q.solution && <p className="text-muted-foreground"><b className="text-foreground">Solution: </b>{r.q.solution}</p>}
       {r.q.url && /^https:\/\//.test(r.q.url) && <a href={r.q.url} target="_blank" rel="noopener" className="inline-flex text-sm font-medium text-brand underline-offset-4 hover:underline">Open the original page ↗</a>}

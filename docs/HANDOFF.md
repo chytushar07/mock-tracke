@@ -265,6 +265,7 @@ Separate screens with a floating dock at the bottom (animate-ui BottomNavigation
   - a forum profile box ("Kudos:", "Joined:", "Expert … GMAT") is not a passage
 
   It does not drop anything, so the codec contract (independent tests) still holds.
+- **Reading Comprehension wording** (v0.7.0, SPEC §12): the question's wording and options are saved as `prompt`/`options` (the passage stays in `stem`), and older recordings get them from their question pictures' page copies. `History.rcType` turns the wording into a type (Inference, Detail, Main idea / Purpose, …), which becomes the RC sub-topic. A "passage" that was GMAT Club's menu bar or a forum post is dropped.
 - The audit: the truth from her raw images vs the dashboard before and after.
 
   | | Truth | Dashboard before | Dashboard after |

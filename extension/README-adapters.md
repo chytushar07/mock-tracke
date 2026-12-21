@@ -27,6 +27,9 @@
 | `mockName` | fixed session name, e.g. "GMAT Club practice" |
 | `solutions` | `{post, body, strip, skip, max}`: reply posts whose text (quotes removed) is saved as the explanation |
 | `pictureHide` | selectors left out of the question picture (e.g. timer toolbar) |
+| `prompt` | the active question's wording on a page whose passage is shared by several questions (RC, MSR) |
+| `promptOptions` | that question's answer texts |
+| `passage` | the shared passage; with site settings and no match, no passage is guessed |
 | `review` | solutions page: `item` (one per question), `label`, `correct`, `yours`, `time`, `solution` |
 
 Rules: keep JSON valid (CI parses it), test with a page outline from `diagnostics/` as a fixture, and never remove a site from `softGuard`/`extraHardGuard` without the owner's say-so.

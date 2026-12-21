@@ -77,3 +77,28 @@ test('Two-part Analysis and Multi-Source Reasoning are recorded with their own k
   assert.notEqual(qs[1].fp, qs[2].fp, 'the two MSR questions count as two different questions');
   assert.equal(secs[0].meta.section, 'Data Insights');
 });
+
+test('Reading Comprehension: each question keeps its wording, options and the passage; fingerprints as before (SPEC §12)', { timeout: 150000 }, async (t) => {
+  const site = await serve(); const { ctx, sw, downloads } = await launch(undefined, ['--host-resolver-rules=MAP gmatclub.com 127.0.0.1']);
+  t.after(async () => { await ctx.close().catch(() => {}); site.close(); });
+  const page = await ctx.newPage();
+  await page.goto('http://gmatclub.com:8765/gc/rc.html'); await wait(2500);
+  await page.locator('input[name="q1[s1]"][value="C"]').check(); await wait(1200);
+  await page.locator('input[name="q1[s1]"][value="B"]').check(); await wait(1500);
+  await page.click('#nextpart'); await wait(2000);
+  await page.locator('input[name="q2[s1]"][value="A"]').check(); await wait(1500);
+  await sw.evaluate(() => self.__mt.setPaused(true)); await wait(9000);
+  const secs = [];
+  for (const f of listPngs(downloads)) { const d = await decode(new Uint8Array(fs.readFileSync(f))); if (d?.kind !== 'question' && d?.meta?.sid && d.questions?.length) secs.push(d); }
+  assert.equal(secs.length, 1);
+  const qs = secs[0].questions.sort((a, b) => a.i - b.i);
+  assert.equal(qs.length, 2);
+  assert.equal(qs[0].prompt, 'The primary purpose of the passage is to'); assert.equal(qs[1].prompt, "It can be inferred from the passage that the keepers' logbooks");
+  assert.equal(qs[0].options.length, 5); assert.equal(qs[0].options[1], "correct a view of the keepers' work and note a later use of their records"); assert.equal(qs[1].options[3], "contain information useful beyond the keepers' own work");
+  assert.match(qs[0].passage, /^Lighthouse keepers in the nineteenth century/); assert.equal(qs[1].passage, qs[0].passage, 'both share the passage, not the forum post');
+  assert.match(qs[0].stem, /^Lighthouse keepers/, 'stem stays the passage');
+  assert.equal(qs[0].final, 'B'); assert.equal(qs[0].answer, 'B'); assert.equal(qs[1].final, 'A'); assert.equal(qs[1].answer, 'D');
+  const hex = async (s) => Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))).toString('hex').slice(0, 16);
+  const old = (q, n) => hex(`${q.stem}||q${n}`.toLowerCase().replace(/\s+/g, ' ').trim()); // what recordings before v0.7.0 got (no options then)
+  assert.equal(qs[0].fp, await old(qs[0], 1)); assert.equal(qs[1].fp, await old(qs[1], 2)); assert.notEqual(qs[0].fp, qs[1].fp);
+});

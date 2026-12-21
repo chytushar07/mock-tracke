@@ -38,6 +38,7 @@ export class History {
       setKey: typeof q.passage === 'string' && q.passage.length > 200 ? fnv(q.passage.slice(0, 400)) : null,
       passage: typeof q.passage === 'string' ? q.passage.slice(0, 300) : null,
       topic: q.topic ?? null, subtopic: q.subtopic ?? null, difficulty: q.difficulty ?? null, section: q.section ?? null,
+      prompt: typeof q.prompt === 'string' ? q.prompt.slice(0, 2000) : null,
       title: typeof q.title === 'string' ? q.title.slice(0, 120) : null, tags: Array.isArray(q.tags) ? q.tags.slice(0, 8).map((t) => String(t).slice(0, 40)) : null,
       timeMs: q.timeMs, changes: q.changes, readMs: q.readMs, visits: q.visits, noTiming: q.noTiming || undefined,
     }));
@@ -128,18 +129,56 @@ export class History {
         const subs = History.topicTags(q.tags); q.subtopic = subs[0] || null; if (subs.length > 1) q.subtopics = subs;
       }
       if (q.passage && /\bKudos:|\bJoined:|\bPosts:|\bExpert\b[\s\S]{0,40}\bGMAT\b/.test(q.passage)) delete q.passage;
+      if (q.passage && /^[^\n]{0,40}\n?\s*FORUMS\s+GMAT\s+MBA\s+RESOURCES/.test(q.passage)) delete q.passage; // GMAT Club's menu bar
       let sec = null;
       const suffix = String(q.title || '').split(' : ').pop();
       const hit = TYPES.find(([re]) => re.test(q.topic || '') ) || (q.title && q.title.includes(' : ') && TYPES.find(([re]) => re.test(suffix)));
       if (hit) { if (!q.topic || /^\(?(SC|CR|RC|PS|DS)\)?$/.test(q.topic)) q.topic = hit[1]; sec = hit[2]; }
       else if (!q.topic && [...(q.tags || []), ...(q.subtopic ? [q.subtopic] : [])].filter((t) => SC_TAGS.test(t)).length >= 1 && ![...(q.tags || []), q.subtopic || ''].some((t) => /Arithmetic|Algebra|Geometry|Number|Statistics|Probability|Inequal|Exponent|Percent|Rates|Combinations/.test(t))) { q.topic = 'Sentence Correction'; sec = 'Verbal'; }
       if (sec) { q.section = q.section || sec; votes[sec] = (votes[sec] || 0) + 1; }
+      const shared = q.topic === 'Reading Comprehension' || q.topic === 'Data Insights' || / · Q\d+$/.test(q.title || '');
+      if (rec.meta?.adapter === 'gmatclub' && q.passage && !shared) delete q.passage; // GMAT Club's own question box holds the whole question: anything else is a forum post
+      if (shared && !q.passage && typeof q.stem === 'string' && q.stem.length > 200) q.passage = q.stem; // the passage sits in the stem (SPEC §12)
+      if (q.topic === 'Reading Comprehension' && q.prompt) q.subtopic = History.rcType(q.prompt);
     }
     if (!rec.meta.section || rec.meta.section === 'na') {
       const best = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
       if (best) { rec.meta.section = best[0]; rec.meta.sectionInferred = true; }
     }
     return rec;
+  }
+
+  /** Reading Comprehension question type from its wording (SPEC §12). */
+  static rcType(prompt) {
+    const p = String(prompt || '').toLowerCase().replace(/\s+/g, ' ');
+    const T = [
+      ['Strengthen / Weaken', /\b(strengthen|weaken|undermine|cast(s)? doubt|call(s)? into question|most seriously)\b|\bif true\b|\bsupport(s)? the (author.s )?(claim|argument|hypothesis|conclusion|view)\b/],
+      ['Main idea / Purpose', /\b(primary purpose|main (idea|point|purpose|concern)|mainly concerned|primarily concerned|chiefly concerned|(appropriate|best) title|title for the passage|primarily interested in|central (idea|point|theme)|topic of (the|this) passage|primarily (about|discusses|deals)|best (summarizes|expresses the main))\b/],
+      ['Function / Structure', /\bin order to\b|\bserves? to\b|\b(purpose|function|role) of (the|this)\b|\bprimarily to\b|\b(mentions?|cites?|refers? to|discusses|includes|describes|uses) .{0,120}\bto (illustrate|show|support|emphasize|suggest|indicate|provide|demonstrate|explain|highlight|introduce|argue|point out|make|establish|question|challenge|counter)\b|\bdevelops? (his|her|its|the|this) (topic|argument|thesis)\b|\borganization of\b|\bperforms? .{0,40}\bfunctions?\b|\b(structure|organized)\b/],
+      ['Tone / Attitude', /\b(attitude|tone)\b|\bexpress(es)? (uncertainty|doubt|skepticism|approval|reservations?)\b|\bregard(s|ed)? .{0,80}\b(as|with)\b|\bauthor('s)? (view|opinion) of\b/],
+      ['Application', /\banalogous\b|\bmost similar\b|\ban example of\b|\bwould (also )?apply\b|\bparallel\b|\bcontinue the (discussion|passage)\b/],
+      ['Inference', /\binfer|\bimpl(y|ies|ied)\b|\bsuggests?\b|\bmost likely\b|\bsupported by .{0,40}\bpassage\b|\bpassage supports\b|\bprovides? support for\b|\bwould (dis)?agree\b|\bdisagrees? with\b|\bmust (also )?be true\b|\bcould be true\b|\bwould agree\b|\bassume|\bcan be concluded\b|\bconsistent with\b|\bif the claims\b|\bbased on (the )?information in\b|\b(meaning|sense) of\b|\brefers to\b|\bin the context of\b/],
+      ['Detail', /\baccording to (the|this) passage\b|\bthe passage (states|mentions|indicates|identifies|describes|provides|asserts|cites)\b|\bstated in the passage\b|\bmentioned in the passage\b|\bthe author (states|mentions?|identifies|asserts|cites|names|lists|expressly)\b|\bexpressly\b|\b(each|all) of the following\b|\bpassage does not state\b|\bdesignates?\b|\bon which .{0,30}grounds\b|\bin [a-z'’]+ view\b|\bwhich of the following (is|are) (true|stated)\b/],
+    ];
+    for (const [name, re] of T) if (re.test(p)) return name;
+    return 'Other';
+  }
+  /** Adds the wording and options read from a question picture's page copy to an older recording (SPEC §12). */
+  fillPrompt(qid, { prompt, options } = {}) {
+    const [sid, i] = String(qid).split(':'); const rec = this.byId.get(sid); if (!rec || !prompt) return false;
+    const q = rec.questions.find((x) => x.i === +i); if (!q || q.prompt) return false;
+    q.prompt = String(prompt).slice(0, 2000);
+    if ((!q.options || !q.options.length) && Array.isArray(options) && options.length) q.options = options.map((o) => String(o).slice(0, 120));
+    History.tidy(rec); return true;
+  }
+  /** Questions that should have a wording but don't: [{qid, sid, i, label, n}] (n = the question number on its page). */
+  missingPrompts() {
+    const out = [];
+    for (const rec of this.sessions()) for (const q of rec.questions) {
+      const n = (String(q.title || '').match(/ · Q(\d+)$/) || [])[1];
+      if (!q.prompt && n && (q.topic === 'Reading Comprehension' || q.topic === 'Data Insights')) out.push({ qid: `${rec.meta.sid}:${q.i}`, sid: rec.meta.sid, i: q.i, label: q.label, n: +n });
+    }
+    return out;
   }
 
   sessions() { return [...this.byId.values()].sort((a, b) => String(a.meta.startUtc).localeCompare(String(b.meta.startUtc))); }

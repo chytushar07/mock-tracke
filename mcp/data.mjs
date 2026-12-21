@@ -4,6 +4,7 @@
 // Everything stays in memory; files are immutable by sha256, so a refresh downloads only new ones.
 import { decode } from '../codec/mtpng.js';
 import { History } from '../codec/history.js';
+import { promptFromStencil } from '../codec/stencil.js';
 
 const fromB64 = (s) => new Uint8Array(Buffer.from(s, 'base64'));
 const isSectionFile = (p) => /^\d{4}\/\d\d\/[^/]+\.png$/i.test(p); // section + review images sit straight in YYYY/MM
@@ -107,8 +108,29 @@ export function createStore({ url, people, fetchImpl = fetch, ttlMs = 5 * 60 * 1
       if (d.kind === 'session') { pathBySid.set(d.meta.sid, p); for (const q of d.questions || []) full.set(`${d.meta.sid}:${q.i}`, { ...q, images: undefined, nImages: (q.images || []).length }); }
     }
     applyState(H, st.state);
-    log(`${person}: ${files.size} files in Drive, ${wanted.length} section/review images, ${fromPack} from the cached copy, ${got.size} downloaded, ${H.byId.size} sessions`);
-    return { H, full, files, decoded, months, revs: j.revs || {}, pathBySid, noise, pack, at: Date.now(), folderUrl: j.folderUrl };
+    // older Reading Comprehension / MSR recordings: wording from the question pictures' page copies (SPEC §12),
+    // remembered in memory and in one small document in Drive, so the pictures are read only once
+    const prompts = c.prompts || new Map();
+    if (driveCache && !c.prompts) { try { const doc = (await post(person, { action: 'docGet', key: 'mcp-prompts' })).doc; for (const [k, v] of Object.entries(doc?.prompts || {})) prompts.set(k, v); } catch (e) { log(`${person}: could not read saved wordings: ${e.message}`); } }
+    const need = H.missingPrompts();
+    const toFetch = new Map();
+    for (const x of need) {
+      if (prompts.has(x.qid)) continue;
+      const sp = pathBySid.get(x.sid); if (!sp) continue;
+      const pic = `${sp.replace(/\.png$/i, '')}/Q${String(x.label).replace(/[^A-Za-z0-9._-]/g, '-')}.png`;
+      if (files.has(pic)) toFetch.set(pic, x);
+    }
+    let newPrompts = 0;
+    if (toFetch.size) {
+      const pics = await getFiles(person, [...toFetch.keys()]);
+      for (const [p, bytes] of pics) {
+        try { const d = await decode(bytes); const x = toFetch.get(p); if (d.kind !== 'question' || d.qdata?.qid !== x.qid) continue; const pf = promptFromStencil(d.qdata.html?.question, x.n); prompts.set(x.qid, pf || null); newPrompts++; } catch (e) { log(`picture ${p}: ${e.message}`); }
+      }
+      if (driveCache && newPrompts) post(person, { action: 'docPut', key: 'mcp-prompts', doc: { v: 1, prompts: Object.fromEntries([...prompts].filter(([, v]) => v)) } }).catch((e) => log(`${person}: could not save wordings: ${e.message}`));
+    }
+    for (const x of need) { const pf = prompts.get(x.qid); if (pf && H.fillPrompt(x.qid, pf)) { const f = full.get(x.qid); if (f) { f.prompt = pf.prompt; if (!f.options?.length) f.options = pf.options; } } }
+    log(`${person}: ${files.size} files in Drive, ${wanted.length} section/review images, ${fromPack} from the cached copy, ${got.size} downloaded, ${H.byId.size} sessions, ${need.length} question wording(s) from pictures (${newPrompts} read now)`);
+    return { H, full, files, decoded, months, revs: j.revs || {}, pathBySid, noise, pack, prompts, at: Date.now(), folderUrl: j.folderUrl };
   }
 
   return {

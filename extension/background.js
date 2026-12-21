@@ -14,7 +14,7 @@ const serial = (fn) => (queue = queue.then(fn, fn));
 const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 async function fingerprint(q) {
   const part = (String(q.title || '').match(/ · Q(\d+)$/) || [])[1]; // MSR: several questions share one text box
-  const s = `${q.stem || ''}|${(q.options || []).join('|')}${part ? `|q${part}` : ''}`.toLowerCase().replace(/\s+/g, ' ').trim();
+  const s = `${q.stem || ''}|${part ? '' : (q.options || []).join('|')}${part ? `|q${part}` : ''}`.toLowerCase().replace(/\s+/g, ' ').trim(); // shared-passage questions: options left out, so the fp is the same as before they were saved (SPEC §12)
   if (!s.replace(/\|/g, '').trim()) return null;
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))).slice(0, 16);
 }
@@ -287,7 +287,8 @@ function sectionPage(meta, questions, rows, imgNames, answerNames = new Map()) {
 <h2>Q${escH(q.label)} <span class="pill">${escH(state)}</span></h2>
 <p class="tags">${escH([q.topic, q.subtopic, q.difficulty, q.level].filter(Boolean).join(' · '))}${/^https?:\/\//.test(q.url || '') ? ` · <a href="${escH(q.url.replace(/#.*$/, ''))}" target="_blank" rel="noopener">open question</a>` : ''}</p>
 ${imgNames.has(q.i) ? `<img src="${escH(imgNames.get(q.i))}" alt="Question ${escH(q.label)} as it looked">` : ''}
-${q.stem ? `<details><summary>Question text</summary><p class="stem">${escH(q.stem)}</p></details>` : ''}
+${q.stem ? `<details><summary>${q.prompt ? 'Passage' : 'Question text'}</summary><p class="stem">${escH(q.stem)}</p></details>` : ''}
+${q.prompt ? `<p class="stem"><b>${escH(q.prompt)}</b></p>` : ''}
 ${opts ? `<ol class="opts">${opts.replace(/class="([^"]*)key([^"]*)"/g, 'class="$1$2" data-key')}</ol>` : ''}
 <details class="answer"><summary>Show answer</summary><p>Correct answer: <b>${escH(ansL(key))}</b>${q.answerSource ? ` (${escH(q.answerSource)})` : ''}</p>${answerNames.has(q.i) ? `<img src="${escH(answerNames.get(q.i))}" alt="The question after the answer was shown">` : ''}${q.solution ? `<p class="stem">${escH(q.solution)}</p>` : ''}${/^https:\/\//.test(q.url || '') ? `<p><a href="${escH(q.url)}" target="_blank" rel="noopener">Open the original page and its explanations</a></p>` : ''}</details>
 <table>${facts.map(([k, v]) => `<tr><th>${escH(k)}</th><td>${escH(v)}</td></tr>`).join('')}</table>

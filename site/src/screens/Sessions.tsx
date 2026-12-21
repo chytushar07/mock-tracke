@@ -101,6 +101,7 @@ function QuestionDetail({ r, c }: { r: any; c: any }) {
         </div>
       )}
       {q.stem && <p className="max-h-48 overflow-auto border-t pt-3 text-sm whitespace-pre-wrap">{q.stem}</p>}
+      {q.prompt && <p className="text-sm font-medium whitespace-pre-wrap">{q.prompt}</p>}
       {q.solution && <div><h4 className="text-sm font-semibold">Explanation</h4><p className="mt-1 max-h-48 overflow-auto text-sm whitespace-pre-wrap text-muted-foreground">{q.solution}</p></div>}
     </div>
   );

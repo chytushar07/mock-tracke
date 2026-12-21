@@ -3,6 +3,7 @@
 // reports, now as a store the React screens subscribe to. Messages that used to be written into the page are state.
 import { decode } from '../../../codec/mtpng.js';
 import { History } from '../../../codec/history.js';
+import { promptFromStencil } from '../../../codec/stencil.js';
 import { validScore, isTotal, DEFAULT_TARGET } from '../../../codec/score.js';
 import { PROFILES, currentCode, logout as forget } from '../../../web/profiles.js';
 import { checkNames } from '../../../web/names.js';
@@ -144,6 +145,15 @@ export function createCore(PROFILE) {
     return out;
   }
 
+  // ---------- question wording from a picture's page copy (older Reading Comprehension / MSR recordings, SPEC §12) ----------
+  function fillFromPicture(qdata) {
+    const n = (String(qdata?.question?.title || '').match(/ · Q(\d+)$/) || [])[1]; if (!n || !qdata.qid) return null;
+    const rec = H.byId.get(qdata.qid.split(':')[0]); const q = rec?.questions.find((x) => x.i === qdata.i);
+    if (!q || q.prompt) return null;
+    const pf = promptFromStencil(qdata.html?.question, n);
+    return pf && H.fillPrompt(qdata.qid, pf) ? rec.meta.sid : null;
+  }
+
   // ---------- question pictures: fetched from Drive only when a card comes on screen ----------
   const lazyPics = new Map(); const lazyQueue = new Set(); let lazyTimer = null;
   function noteLazyPictures(entries) {
@@ -163,6 +173,7 @@ export function createCore(PROFILE) {
   }
   async function flushPictures() {
     const qids = [...lazyQueue].slice(0, 20); qids.forEach((q) => lazyQueue.delete(q));
+    const filled = new Set();
     try {
       const got = await store.fetch(qids.map((q) => lazyPics.get(q)).filter(Boolean));
       for (const qid of qids) {
@@ -170,7 +181,9 @@ export function createCore(PROFILE) {
         const d = await decode(new Uint8Array(await f.arrayBuffer()));
         if (d?.kind !== 'question') continue;
         qImages.set(qid, { url: URL.createObjectURL(f), data: d.qdata }); lazyPics.delete(qid);
+        const sid = fillFromPicture(d.qdata); if (sid) filled.add(sid);
       }
+      if (filled.size) { await saveSessions(filled).catch(() => {}); note('info', `Question wording added from pictures to ${filled.size} section(s)`); touch(); }
       emit({ imgV: state.imgV + 1 });
     } catch (e) { note('warn', `Pictures: could not fetch ${qids.length} from Drive: ${e?.message || e}`); }
     if (lazyQueue.size) lazyTimer = setTimeout(flushPictures, 250);
@@ -186,7 +199,7 @@ export function createCore(PROFILE) {
       try { const j = JSON.parse(await f.text()); if (j?.kind === 'mocktracker-diagnostic' && !diagnostics.some((d) => d.at === j.at && d.host === j.host)) diagnostics.push(j); } catch { /* not ours */ }
     }
     const count = { added: 0, duplicate: 0, patched: 0, rejected: 0, core: 0, review: 0 };
-    const dirty = new Set(); const before = new Set(H.pending.keys());
+    const dirty = new Set(); const before = new Set(H.pending.keys()); const qDatas = [];
     set({ progress: { value: 0, max: 1 } });
     for (let i = 0; i < pngs.length; i += 25) {
       const batch = pngs.slice(i, i + 25);
@@ -196,6 +209,7 @@ export function createCore(PROFILE) {
           const qu = String(d.qdata.question?.url || d.qdata.meta?.url || '');
           if (/claudeusercontent\.com|chytushar07\.github\.io|^about:|^chrome/i.test(qu) || (d.qdata.meta?.exam === 'OTHER' && !d.qdata.meta?.platform)) { count.noise = (count.noise || 0) + 1; continue; }
           const qid = d.qdata.qid; if (!qImages.has(qid)) { qImages.set(qid, { url: URL.createObjectURL(d._file), data: d.qdata }); count.qimg = (count.qimg || 0) + 1; }
+          qDatas.push(d.qdata);
           continue;
         }
         if (d && d.kind !== 'review' && d.meta?.sid && History.isNoise(d)) { count.noise = (count.noise || 0) + 1; noiseSeen.add(d.meta.sid); continue; }
@@ -207,6 +221,7 @@ export function createCore(PROFILE) {
       set({ progress: { value: Math.min(pngs.length, i + 25), max: Math.max(1, pngs.length) }, prog: `Reading images… ${Math.min(pngs.length, i + 25)} of ${pngs.length}` });
       await new Promise((r) => setTimeout(r, 0));
     }
+    for (const qd of qDatas) { const sid = fillFromPicture(qd); if (sid) dirty.add(sid); } // after every section in this batch is in
     for (const qid of [...qImages.keys()]) if (noiseSeen.has(qid.split(':')[0])) { URL.revokeObjectURL(qImages.get(qid).url); qImages.delete(qid); count.qimg = Math.max(0, (count.qimg || 0) - 1); count.noise = (count.noise || 0) + 1; }
     set({ prog: `Saving ${dirty.size} section(s)…` });
     try { await saveSessions(dirty); const applied = [...before].filter((s) => !H.pending.has(s)); await dropPending(applied); await savePending(); }
@@ -460,6 +475,9 @@ GMAT Focus
         note('info', `Drive load: ${onLaptop.size} on this laptop, ${kept.size} from this browser, ${now.size} downloaded, ${missing.filter(isPicture).length} picture(s) left for scrolling`);
         if (got.length) await ingestFiles(got);
         noteLazyPictures(missing.filter(isPicture));
+        const needWording = new Set(H.missingPrompts().map((x) => x.qid)); // these pictures hold the question wording: fetch them now
+        for (const qid of lazyPics.keys()) if (needWording.has(qid)) lazyQueue.add(qid);
+        if (lazyQueue.size) flushPictures();
         const parts = [`${wanted.length} file(s) in Drive`];
         if (onLaptop.size) parts.push(`${wanted.filter((f) => onLaptop.has(f.path)).length} read from this laptop`);
         if (kept.size) parts.push(`${kept.size} kept from your last visit`);
