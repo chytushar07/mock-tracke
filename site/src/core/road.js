@@ -6,8 +6,9 @@ export const SECTIONS = ['Quant', 'Verbal', 'Data Insights'];
 const DAY = 86400e3;
 const localDay = (d) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
 const isSC = (topic) => /^Sentence Correction/i.test(topic || '');
-/** GMAT Club's level, e.g. "655-705" or "805+": hard for a 705 when it starts at 655 or above. */
-export const isHard = (q) => { const m = String(q?.level || '').match(/(\d{3})/); return m ? +m[1] >= 655 : /hard/i.test(q?.difficulty || ''); };
+/** GMAT Club's level, e.g. "655-705" or "805+": hard when it starts at `min` or above (655 for a 705, 705 for 755+). */
+export const isHard = (q, min = 655) => { const m = String(q?.level || '').match(/(\d{3})/); return m ? +m[1] >= min : min <= 655 && /hard/i.test(q?.difficulty || ''); };
+export const hardFrom = (target) => (target >= 755 ? 705 : 655);
 /** Section scores (60–90 each) whose sum gives about this total: 705 → 255, 745 → 261 (the total moves ~6.7 per point). */
 export const sumFor = (total) => 180 + Math.ceil(((total - 205) * 3) / 20);
 
@@ -20,7 +21,7 @@ export function sectionTargets(need, current) {
 }
 
 export function roadView(H, { target = 705, now = Date.now() } = {}) {
-  const need = sumFor(target);
+  const need = sumFor(target); const hardMin = hardFrom(target);
   const official = H.liveScores().filter((s) => s.kind === 'official').sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const last = official.at(-1) || null;
   const withSecs = [...official].reverse().find((s) => SECTIONS.every((x) => Number.isInteger(s[{ Quant: 'q', Verbal: 'v', 'Data Insights': 'di' }[x]])));
@@ -36,7 +37,7 @@ export function roadView(H, { target = 705, now = Date.now() } = {}) {
     if (isSC(topic || q.topic)) { if (at >= since14) sc14++; continue; } // no longer on the GMAT: not part of the road
     if (at >= since14) { p.n14++; const d = localDay(at); days.set(d, (days.get(d) || 0) + 1); }
     if (localDay(at) === today) p.today++;
-    if (at >= since30 && isHard(q) && m.final != null && m.final !== '') { p.hardN++; if (m.correct != null) { p.hardJudged++; if (m.correct) p.hardRight++; } }
+    if (at >= since30 && isHard(q, hardMin) && m.final != null && m.final !== '') { p.hardN++; if (m.correct != null) { p.hardJudged++; if (m.correct) p.hardRight++; } }
     if (at >= since30 && !m.noTiming && m.timeMs > 0) { p.timeMs += m.timeMs; p.timed++; }
   }
   const n14 = SECTIONS.reduce((a, s) => a + per[s].n14, 0);
@@ -60,7 +61,7 @@ export function roadView(H, { target = 705, now = Date.now() } = {}) {
   });
   const focus = current ? sections.reduce((a, b) => (b.gap > a.gap ? b : a)) : sections.reduce((a, b) => (b.share14 < a.share14 ? b : a));
   return {
-    target, need, sections, goal, doneToday: sections.reduce((a, s) => a + s.doneToday, 0), focus: focus.name,
+    target, need, hardMin, sections, goal, doneToday: sections.reduce((a, s) => a + s.doneToday, 0), focus: focus.name,
     basis: current ? 'official' : 'balance', last, lastSections: withSecs || null,
     daysSinceOfficial: last ? Math.floor((now - Date.parse(last.date)) / DAY) : null, sc14,
   };

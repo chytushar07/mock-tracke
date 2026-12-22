@@ -10,14 +10,14 @@ import { roadView } from '@/core/road.js';
 import { redoView, mmss } from '@/core/derive';
 import { cn } from '@/lib/utils';
 
-export const ROAD_TARGET = 705;
 const SHORT: Record<string, string> = { 'Data Insights': 'Data Insights', Quant: 'Quant', Verbal: 'Verbal' };
 const tone = (acc: number | null) => (acc == null ? 'bg-muted-foreground/40' : acc >= 0.7 ? 'bg-good' : acc >= 0.5 ? 'bg-warn' : 'bg-wrong');
 
 /** Road to 705 (Siddhi): section targets that add up, hard-question accuracy, and today's question mix toward the gap. */
 export function RoadCard() {
   const [core, state] = useCore();
-  const v = useDerived((H) => roadView(H, { target: ROAD_TARGET }));
+  const target = useDerived(() => core.target()); // the target she sets under Practice test scores
+  const v = useDerived((H) => roadView(H, { target }), [target]);
   const redo = useDerived((H) => redoView(H, core), [state.imgV]);
   const official = v.basis === 'official';
   const toScores = () => { document.getElementById('scoreband')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); setTimeout(() => { const b = document.getElementById('sc-add'); if (b && b.getAttribute('data-state') !== 'open') b.click(); }, 450); };
@@ -30,7 +30,7 @@ export function RoadCard() {
         <div className="min-w-0 flex-1">
           <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-tight"><Icon icon={Target} size={17} animate className="text-brand" />Road to {v.target}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Sections of about {v.sections[0].target} each add up to {v.target} ({v.need} in all).{' '}
+            {v.need >= 270 ? `A perfect 90 in each section adds up to ${v.target}.` : `Sections of about ${v.sections[0].target} each add up to ${v.target} (${v.need} in all).`}{' '}
             {official ? `Today's mix aims at your biggest gap from your official exam of ${v.lastSections.date}.` : "No official practice exam yet, so today's mix evens out your practice. Add one to aim it at your real gaps."}
           </p>
         </div>
@@ -56,8 +56,8 @@ export function RoadCard() {
                 <motion.i initial={{ width: 0 }} animate={{ width: `${pct * 100}%` }} transition={{ type: 'spring', stiffness: 90, damping: 50 }} className={cn('block h-full rounded-full', done ? 'bg-good' : 'bg-brand')} />
               </div>
               <dl className="relative mt-3 space-y-1.5 text-xs">
-                <Tip content="GMAT Club questions marked 655-705 or harder, last 30 days. A 705 needs most of these right.">
-                  <div className="flex cursor-help items-center gap-2"><dt className="text-muted-foreground">Hard questions</dt><dd className="ml-auto font-medium tabular-nums">{s.hard.acc == null ? '–' : `${Math.round(s.hard.acc * 100)}% right`}<span className="font-normal text-muted-foreground">{s.hard.judged ? ` of ${s.hard.judged}` : ''}</span></dd><i className={cn('size-2 rounded-full', tone(s.hard.acc))} /></div>
+                <Tip content={`GMAT Club questions marked ${v.hardMin} or harder, last 30 days. A ${v.target} needs ${v.target >= 755 ? 'nearly all' : 'most'} of these right.`}>
+                  <div className="flex cursor-help items-center gap-2"><dt className="text-muted-foreground">Hard questions ({v.hardMin}+)</dt><dd className="ml-auto font-medium tabular-nums">{s.hard.acc == null ? '–' : `${Math.round(s.hard.acc * 100)}% right`}<span className="font-normal text-muted-foreground">{s.hard.judged ? ` of ${s.hard.judged}` : ''}</span></dd><i className={cn('size-2 rounded-full', tone(s.hard.acc))} /></div>
                 </Tip>
                 <div className="flex items-center gap-2"><dt className="text-muted-foreground">Share of practice, 14 days</dt><dd className={cn('ml-auto font-medium tabular-nums', s.share14 < 0.25 && 'text-brand')}>{Math.round(s.share14 * 100)}%</dd></div>
                 <div className="flex items-center gap-2"><dt className="text-muted-foreground">Average time</dt><dd className={cn('ml-auto font-medium tabular-nums', s.avgS != null && s.avgS > s.paceS && 'text-wrong')}>{s.avgS == null ? '–' : mmss(s.avgS * 1000)}<span className="font-normal text-muted-foreground"> / pace {mmss(s.paceS * 1000)}</span></dd></div>

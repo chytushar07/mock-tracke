@@ -1,7 +1,7 @@
 // "Road to 705" (owner, 23 Dec 2026, for Siddhi): section targets, hard-question accuracy, today's mix.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { roadView, sumFor, sectionTargets, isHard } from '../../site/src/core/road.js';
+import { roadView, sumFor, sectionTargets, isHard, hardFrom } from '../../site/src/core/road.js';
 
 const NOW = Date.parse('2026-12-23T18:00:00');
 const day = (n, h = 10) => new Date(NOW - n * 86400e3 + (h - 18) * 3600e3).toISOString();
@@ -59,3 +59,15 @@ test('with an official exam: targets and the mix follow the gaps', () => {
   assert.equal(v.daysSinceOfficial, 13);
 });
 function SECTIONS_ROWS() { return ['Quant', 'Verbal', 'Data Insights'].flatMap((s) => Array.from({ length: 10 }, (_, i) => row(s, i, { ago: 1 + (i % 3) }))); }
+
+test('Road to 805: a perfect 90 in each section, and hard means the 705+ band', () => {
+  assert.equal(sumFor(805), 270);
+  assert.deepEqual(sectionTargets(270, null), [90, 90, 90]);
+  assert.equal(hardFrom(805), 705); assert.equal(hardFrom(705), 655);
+  assert.equal(isHard({ level: '655-705' }, 705), false);
+  assert.equal(isHard({ level: '705-805' }, 705), true);
+  const rows = [row('Quant', 0, { level: '655-705' }), row('Quant', 1, { level: '705-805', right: false })];
+  const v = roadView(fakeH(rows), { target: 805, now: NOW });
+  assert.equal(v.hardMin, 705);
+  assert.equal(v.sections[0].hard.judged, 1, 'only the 705+ question counts');
+});

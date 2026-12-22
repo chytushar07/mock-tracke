@@ -62,7 +62,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   // Road to 705: Siddhi only (owner, 23 Dec 2026): three sections, a focus, today's mix
   assert.equal(await page.locator('#roadband .road-sec').count(), 3);
   assert.match(await page.textContent('#road-focus'), /^Focus: (Quant|Verbal|Data Insights)$/);
-  assert.match(await page.textContent('#roadband'), /add up to 705 \(255 in all\)/);
+  assert.match(await page.textContent('#roadband'), /Road to 745/, 'follows the score target (745 until she sets one)');
   // Sessions: a sheet of questions, one opened
   await nav('sessions');
   assert.ok(await page.locator('#sheet .q').count() >= 18);
