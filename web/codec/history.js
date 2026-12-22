@@ -39,6 +39,7 @@ export class History {
       passage: typeof q.passage === 'string' ? q.passage.slice(0, 300) : null,
       topic: q.topic ?? null, subtopic: q.subtopic ?? null, difficulty: q.difficulty ?? null, section: q.section ?? null,
       prompt: typeof q.prompt === 'string' ? q.prompt.slice(0, 2000) : null,
+      url: typeof q.url === 'string' && /^https?:\/\//.test(q.url) ? q.url.slice(0, 300) : null, // the page it was on: the redo queue opens it again (SPEC §13)
       title: typeof q.title === 'string' ? q.title.slice(0, 120) : null, tags: Array.isArray(q.tags) ? q.tags.slice(0, 8).map((t) => String(t).slice(0, 40)) : null,
       timeMs: q.timeMs, changes: q.changes, readMs: q.readMs, visits: q.visits, noTiming: q.noTiming || undefined,
     }));
@@ -85,7 +86,10 @@ export class History {
     }
     const sid = decoded.meta?.sid; if (!sid) return 'rejected';
     const old = this.byId.get(sid);
-    if (old && !(old.level === 'core' && decoded.level === 'full')) return 'duplicate';
+    if (old && !(old.level === 'core' && decoded.level === 'full')) {
+      for (const q of decoded.questions || []) { const o = old.questions.find((x) => x.i === q.i); if (o && o.url == null && typeof q.url === 'string' && /^https?:\/\//.test(q.url)) o.url = q.url.slice(0, 300); } // records stored before urls were kept
+      return 'duplicate';
+    }
     const rec = History.compact(History.tidy({ ...decoded, meta: { ...decoded.meta }, questions: decoded.questions.map((q) => ({ ...q })) }));
     this.byId.set(sid, rec);
     const pend = this.pending.get(sid);

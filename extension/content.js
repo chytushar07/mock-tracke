@@ -618,9 +618,36 @@
     try { sessionStorage.setItem('mt-cheer', JSON.stringify(st)); } catch { /* storage off */ }
   }
 
+  // ---------------- pace warning (SPEC §13.2): a GMAT question taking well over the exam's time ----------------
+  // GMAT Focus: 45 minutes for 21 Quant / 23 Verbal / 20 Data Insights questions. Past the pace the label shows the
+  // time on this question; past 1.5 × the pace (plus 90 s on a passage or data set, which needs reading) a card says
+  // so once. Counted only while the page is in front and before the answer is shown.
+  const PACE_S = { Quant: 129, Verbal: 117, 'Data Insights': 135 };
+  const PACE_READ_S = 90;
+  let paceOff = false, paceLast = 0, paceNow = null; const onQ = new Map(), paceShown = new Set();
+  try { chrome.storage.local.get('paceOff', (v) => { paceOff = !!v?.paceOff; }); chrome.storage.onChanged.addListener((c) => { if (c.paceOff) paceOff = !!c.paceOff.newValue; }); } catch { /* extension reloaded */ }
+  const paceOf = () => { if (!S || S.meta?.exam !== 'GMAT') return null; const s = String(S.section || ''); return /quant/i.test(s) ? PACE_S.Quant : /verbal/i.test(s) ? PACE_S.Verbal : /data\s*insights/i.test(s) ? PACE_S['Data Insights'] : null; };
+  function paceTick() {
+    const t = now(), d = paceLast ? t - paceLast : 0; paceLast = t; paceNow = null;
+    if (!S || S.cur === null || !IS_TOP || paceOff) return;
+    const P = paceOf(); if (!P) return;
+    const i = S.cur, key = S.curLabel || String(i); // the label survives a progress save on the same page
+    if (revealed.has(i)) return; // the answer is showing: reading the explanation is not slow solving
+    if (!document.hidden && d > 0 && d < 60000) onQ.set(key, (onQ.get(key) || 0) + d); // a longer gap: the laptop slept
+    const ms = onQ.get(key) || 0, q = S.qs.get(i) || {};
+    const shared = /Reading Comprehension|Multi-Source/i.test(q.topic || '') || !!q.passage;
+    const limit = (1.5 * P + (shared ? PACE_READ_S : 0)) * 1000;
+    if (ms >= P * 1000) paceNow = { ms, P };
+    if (ms >= limit && !paceShown.has(key)) {
+      paceShown.add(key); ui.pace(ms, P);
+      send({ type: 'log', level: 'info', kind: 'pace', host, msg: `Pace warning: ${Math.round(ms / 1000)} s on a ${S.section} question (pace ${P} s)` });
+    }
+  }
+  const clock = (ms) => { const s2 = Math.round(ms / 1000); return `${Math.floor(s2 / 60)}:${String(s2 % 60).padStart(2, '0')}`; };
+
   // ---------------- on-page indicator: you always know whether it's recording ----------------
   const ui = (() => {
-    let host = null, pill = null, toastEl = null, cheerEl = null, mini = false, hidden = false;
+    let host = null, pill = null, toastEl = null, cheerEl = null, paceEl = null, mini = false, hidden = false;
     const hideCheer = () => { if (!cheerEl || cheerEl.hidden) return; cheerEl.classList.add('out'); setTimeout(() => { cheerEl.hidden = true; cheerEl.classList.remove('out'); }, 250); };
     const mount = () => {
       if (host || !document.body) return;
@@ -644,8 +671,10 @@
         @keyframes ct{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(14deg)}}@keyframes ce{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
         @keyframes ch{0%{transform:translateY(0) scale(.4);opacity:0}15%{opacity:1}100%{transform:translateY(-40px) scale(1.1);opacity:0}}
         @media (prefers-reduced-motion:reduce){.cheer,.cheer *{animation:none!important}}
-      </style><div class="cheer" hidden></div><div class="p"><span class="d"></span><span class="t"></span><button class="x" title="Pause Mock Tracker (saves this section)">Pause</button></div><div class="toast" hidden></div>`;
-      pill = root.querySelector('.p'); toastEl = root.querySelector('.toast'); cheerEl = root.querySelector('.cheer');
+        .cheer[hidden]{display:none}.p.slow .d{background:#f59e0b;animation:none}.cheer.pace{border-color:#fde68a;box-shadow:0 10px 30px rgba(180,83,9,.2),0 2px 6px rgba(0,0,0,.08)}.cheer.pace b{color:#b45309}.cheer.pace svg{width:38px;height:38px;margin:0 4px}
+      </style><div class="cheer pace" hidden></div><div class="cheer" hidden></div><div class="p"><span class="d"></span><span class="t"></span><button class="x" title="Pause Mock Tracker (saves this section)">Pause</button></div><div class="toast" hidden></div>`;
+      pill = root.querySelector('.p'); toastEl = root.querySelector('.toast'); cheerEl = root.querySelector('.cheer:not(.pace)'); paceEl = root.querySelector('.cheer.pace');
+      paceEl.addEventListener('click', () => { paceEl.hidden = true; });
       cheerEl.addEventListener('click', () => hideCheer());
       pill.addEventListener('click', (e) => { e.stopPropagation(); if (e.target.closest('.x')) return; mini = !mini; pill.classList.toggle('mini', mini); });
       pill.querySelector('.x').addEventListener('click', (e) => { e.stopPropagation(); send({ type: 'setPaused', value: true }); });
@@ -660,7 +689,8 @@
         pill.style.display = '';
         const sec = Math.round(Math.max(0, now() - S.t0) / 1000);
         const q = S.cur !== null ? (S.qs.get(S.cur)?.label ?? '') : '';
-        pill.querySelector('.t').textContent = `Recording${S.section ? ' · ' + S.section : ''}${q ? ' · Q' + q : ''} · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+        pill.querySelector('.t').textContent = `Recording${S.section ? ' · ' + S.section : ''}${q ? ' · Q' + q : ''} · ${paceNow ? `${clock(paceNow.ms)} on this question` : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`}`;
+        pill.classList.toggle('slow', !!paceNow);
       },
       toast(msg, kind = 'ok') {
         mount(); if (!toastEl) return;
@@ -668,6 +698,16 @@
         clearTimeout(toastEl._t); toastEl._t = setTimeout(() => { toastEl.hidden = true; }, 5000);
       },
       hideFor(h) { hidden = h; show(); },
+      /** Pace warning (SPEC §13.2): once per question, past 1.5 × the GMAT pace. Never in screenshots (hideFor). */
+      pace(ms, P) {
+        if (!IS_TOP) return;
+        mount(); if (!paceEl) return;
+        paceEl.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#b45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/></svg><span><b></b><small></small></span>`;
+        paceEl.querySelector('b').textContent = `${clock(ms)} on this question`;
+        paceEl.querySelector('small').textContent = `GMAT pace is about ${clock(P * 1000)}. If you are stuck, pick your best guess and move on.`;
+        paceEl.hidden = false;
+        clearTimeout(paceEl._t); paceEl._t = setTimeout(() => { paceEl.hidden = true; }, 9000);
+      },
       /** The cheering cat (owner, 16 Dec 2026): every 10 questions answered in a row. Never in screenshots (hideFor). */
       cheer(n) {
         if (!IS_TOP) return;
@@ -680,7 +720,7 @@
       },
     };
   })();
-  setInterval(() => { ui.update(); cheerTick(); }, 1000);
+  setInterval(() => { paceTick(); ui.update(); cheerTick(); }, 1000);
 
   lastTick = now(); lastInput = now();
   // ---------------- timers ----------------

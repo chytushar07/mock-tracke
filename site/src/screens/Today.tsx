@@ -9,6 +9,7 @@ import { StreakCard } from '@/components/StreakCard';
 import { Recordings, Alerts } from '@/components/Recordings';
 import { ScoreChart } from '@/components/charts';
 import { Cat } from '@/components/Cat';
+import { RedoCard } from '@/components/Redo';
 import { useCore, useDerived, keep, type Screen } from '@/core/react';
 import { overview, nextView, pct, mmss, SEC_NAME } from '@/core/derive';
 import { cn } from '@/lib/utils';
@@ -57,6 +58,7 @@ export function Today({ go, streak }: { go: (s: Screen) => void; streak: any }) 
             {ov.split.map((x) => <span key={x.key} className="rounded-full border bg-card px-3 py-1 text-xs shadow-xs"><b className="font-semibold">{x.name}</b><span className="text-muted-foreground"> · {x.n} questions{x.accuracy == null ? '' : ` · ${pct(x.accuracy)} right`}</span></span>)}
           </div>
           <Reveal><Next nx={nx} /></Reveal>
+          <Reveal><RedoCard /></Reveal>
           <Reveal><Scores /></Reveal>
         </>
       )}

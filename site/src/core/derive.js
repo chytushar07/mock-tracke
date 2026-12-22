@@ -1,6 +1,8 @@
 // What each screen shows, worked out from the history. Pure functions (ported from web/app.js render* code).
 import { History } from '../../../codec/history.js';
 import { validScore, projection, causes, timing, nextSteps, DEFAULT_TARGET } from '../../../codec/score.js';
+import { redoQueue, REDO_DAYS } from '../../../codec/redo.js';
+export { REDO_DAYS };
 
 export const pct = (x) => (x == null ? '–' : Math.round(x * 100) + '%');
 export const mmss = (ms) => { const s = Math.round((ms || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -154,3 +156,22 @@ export function groupQuestions(rows) {
   });
 }
 export const cleanTitle = (q) => { const t = String(q.title || ''); const s = t.includes(' : ') ? t.slice(0, t.lastIndexOf(' : ')).trim() : t; return (s.length >= 25 ? s + '…' : '') || String(q.stem || t).slice(0, 160); };
+
+// ---------- redo queue (SPEC §13) ----------
+const pageUrl = (u) => (typeof u === 'string' && /^https:\/\//.test(u) ? u.replace(/#.*$/, '') : null);
+/** Mistakes to redo: the queue from codec/redo.js over the question bank (repeat attempts grouped by fingerprint). */
+export function redoView(H, core, now = Date.now()) {
+  const groups = groupQuestions(bankRows(H, core));
+  const items = [];
+  for (const g of groups) {
+    if (g.exam === 'GMAT' && /^Sentence Correction/.test(g.topic || '')) continue; // no longer on the GMAT
+    if (g.attempts.some((a) => a.status === 'disputed')) continue; // the key itself is in doubt
+    const attempts = g.attempts.map((a) => ({ at: a.date, result: a.status }));
+    // the page to redo it on: the question's own address, else its picture's, else the section's (one-question sections)
+    let url = null;
+    for (const a of [...g.attempts].reverse()) { url = pageUrl(a.q.url) || pageUrl(core?.qImages?.().get(a.qid)?.data?.question?.url) || (a.rec.questions?.length === 1 ? pageUrl(a.rec.meta?.url) : null); if (url) break; }
+    const lab = H.labelOf(g.q);
+    items.push({ key: g.qids[0], qid: g.qid, qids: g.qids, q: g.q, title: cleanTitle(g.q), section: g.section ? (g.section === 'na' ? '' : g.section) : '', exam: g.exam, topic: lab.topic || g.topic || null, subtopic: lab.subtopic || g.subtopic || null, url, attempts, tries: g.attempts.length });
+  }
+  return redoQueue(items, { now });
+}
