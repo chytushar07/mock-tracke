@@ -59,6 +59,10 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   // Today: what to work on next
   assert.ok(await page.locator('#next li').count() >= 2, 'what to work on next');
   assert.match(await page.textContent('#next'), /What to do: /);
+  // Road to 705: Siddhi only (owner, 23 Dec 2026): three sections, a focus, today's mix
+  assert.equal(await page.locator('#roadband .road-sec').count(), 3);
+  assert.match(await page.textContent('#road-focus'), /^Focus: (Quant|Verbal|Data Insights)$/);
+  assert.match(await page.textContent('#roadband'), /add up to 705 \(255 in all\)/);
   // Sessions: a sheet of questions, one opened
   await nav('sessions');
   assert.ok(await page.locator('#sheet .q').count() >= 18);
@@ -176,6 +180,7 @@ test('website: upload, dedupe, render sheet, topics, trend; no console errors', 
   await signIn('Tushar', '0705');
   await page.waitForSelector('#who', { state: 'detached' });
   assert.equal(await page.textContent('#whoami b'), 'Tushar');
+  assert.equal(await page.locator('#roadband').count(), 0, 'the Road to 705 card is Siddhi\'s only');
   const keys = await page.evaluate(() => new Promise((res) => { const r = indexedDB.open('mocktracker', 1); r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').getAllKeys(); q.onsuccess = () => res(q.result); }; }));
   assert.ok(keys.includes('Siddhi:state') && !keys.includes('state'), 'Siddhi saved under her own name only: ' + keys);
   await browser.close(); srv.close();

@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { RoadCard } from '@/components/Road';
+import { hasFeature } from '@/core/features';
 import { CountingNumber } from '@animate-ui/react/primitives/texts/counting-number';
 import { TextEffect } from '@/components/motion-primitives/text-effect';
 import { motion } from 'motion/react';
@@ -57,6 +59,7 @@ export function Today({ go, streak }: { go: (s: Screen) => void; streak: any }) 
           <div id="kpi-split" className="flex flex-wrap gap-2">
             {ov.split.map((x) => <span key={x.key} className="rounded-full border bg-card px-3 py-1 text-xs shadow-xs"><b className="font-semibold">{x.name}</b><span className="text-muted-foreground"> · {x.n} questions{x.accuracy == null ? '' : ` · ${pct(x.accuracy)} right`}</span></span>)}
           </div>
+          {hasFeature('road705', state.profile) && <Reveal><RoadCard /></Reveal>}
           <Reveal><Next nx={nx} /></Reveal>
           <Reveal><RedoCard /></Reveal>
           <Reveal><Scores /></Reveal>

@@ -176,3 +176,12 @@ On a GMAT question (meta.exam `GMAT`, section Quant / Verbal / Data Insights; pa
 - Past the pace, the Recording label turns amber and shows "m:ss on this question" instead of the section time.
 - Past 1.5 × the pace (+ 90 s for Reading Comprehension / Multi-Source Reasoning or any question with a passage), once per question: a card above the label "m:ss on this question · GMAT pace is about m:ss. If you are stuck, pick your best guess and move on." for 9 s (click hides it), and a log line `kind: pace`. It lives in the label's box, so it is never in screenshots or saved pages.
 - Popup switch "Pace warning when a GMAT question runs long" (`paceOff` in storage; on by default).
+
+## 14. Road to 705 (website, Siddhi only, 23 Dec 2026)
+Owner: "how can this application get me 700+", then "this for Siddhi only". A card on Today, above What to work on next, shown only where `site/src/core/features.ts` lists the person (`road705: ['Siddhi']`).
+- **Target sum:** section scores that add up to about 705: `sumFor(t) = 180 + ceil((t − 205) · 3 / 20)` → 255 for 705. The target is fixed at 705 (`ROAD_TARGET`), not the score card's target (hers was 805).
+- **Section targets** (`sectionTargets`): 85/85/85 with no official exam; with an official exam that has section scores, start from them and raise the lowest first until the sum is reached.
+- **Per section, GMAT only, Sentence Correction left out** (counted apart, shown as a note): accuracy on hard questions (GMAT Club level starting at 655 or more, else difficulty "hard"; last 30 days); share of practice in the last 14 days; average time vs exam pace (last 30 days).
+- **Today's mix:** a day = her median questions per practice day over the last 14 days (20–60, to 5). Split by weight: with official section scores, gap + 1; without, max(0.15, ⅔ − share of practice) (pushes toward a third each). Rounding goes to the biggest share. "Focus" = biggest gap, else least-practised section.
+- Footer: questions today and what's still to go; "Redo N mistakes today" (the §13.1 queue); "Add an official exam" (none yet, or the last is 21+ days old) opens the score form.
+- `site/src/core/road.js` (pure), `site/src/components/Road.tsx`; tests `test/unit/road.test.mjs`, checks in `test/e2e/web.test.mjs` (Siddhi sees it, Tushar doesn't).
