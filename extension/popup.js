@@ -50,3 +50,6 @@ refresh(); setInterval(refresh, 1500);
 // the cheering cat on practice pages (on unless switched off here)
 chrome.storage.local.get('cheerOff', (v) => { $('cheer').checked = !v?.cheerOff; });
 $('cheer').onchange = () => chrome.storage.local.set({ cheerOff: !$('cheer').checked });
+// the pace warning on GMAT questions (on unless switched off here)
+chrome.storage.local.get('paceOff', (v) => { $('pace').checked = !v?.paceOff; });
+$('pace').onchange = () => chrome.storage.local.set({ paceOff: !$('pace').checked });
