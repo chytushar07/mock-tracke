@@ -31,9 +31,13 @@ test('an unknown test screen: asks, records every screen and choice, sends it to
   for (const [pick, ms] of [[1, 2500], [0, 2500], [2, 2500]]) { await page.locator('.o').nth(pick).click(); await wait(ms); await page.click('#next'); await wait(2500); }
   await page.locator('[data-mock-tracker-raw] .s').click();
 
-  const rid = (await sw.evaluate(() => self.__mt.rawIds()))[0]; assert.ok(rid, 'a recording exists');
-  await waitFor(async () => (await sw.evaluate((id) => self.__mt.rawGet(id), rid))?.status === 'done');
-  const r = await sw.evaluate((id) => self.__mt.rawGet(id), rid);
+  // Stop ends it and sends it to Drive by itself (pictures first, then the main document)
+  let keys = [];
+  await waitFor(async () => { await sw.evaluate(() => self.__mt.rawUpload()); keys = call({ action: 'docList', prefix: 'raw' }).keys; return keys.some((k) => /^raw-/.test(k)); });
+  const rid = keys.find((k) => /^raw-/.test(k)).slice(4);
+  assert.ok(keys.includes(`rawimg-${rid}-0`), keys.join(','));
+  const r = call({ action: 'docGet', key: `raw-${rid}` }).doc;
+  assert.equal(r.person, 'Siddhi'); assert.equal(r.processed, null); assert.equal(r.status, 'done');
   const texts = r.screens.map((s) => s.text);
   for (const q of ['3x + 5 = 20', 'rivers', '12% of 250', 'Test finished']) assert.ok(texts.some((x) => x.includes(q)), `screen with "${q}"`);
   assert.ok(r.screens.length <= 6, `the ticking clock doesn't make new screens (${r.screens.length})`);
@@ -41,12 +45,6 @@ test('an unknown test screen: asks, records every screen and choice, sends it to
   for (const v of ['5', 'flood', '30']) assert.ok(sels.includes(v), `picked "${v}" recorded (${sels.join(' / ')})`);
   assert.ok(r.events.some((e) => e.kind === 'click' && e.v === 'Next'), 'clicks kept');
   assert.ok(r.imgs >= 3, 'a picture of each screen');
-
-  await sw.evaluate(() => self.__mt.rawUpload());
-  const keys = call({ action: 'docList', prefix: 'raw' }).keys;
-  assert.ok(keys.includes(`raw-${rid}`) && keys.includes(`rawimg-${rid}-0`), keys.join(','));
-  const doc = call({ action: 'docGet', key: `raw-${rid}` }).doc;
-  assert.equal(doc.person, 'Siddhi'); assert.equal(doc.processed, null); assert.equal(doc.screens.length, r.screens.length);
   assert.match(Object.values(call({ action: 'docGet', key: `rawimg-${rid}-0` }).doc.imgs)[0], /^data:image\/jpeg;base64,/);
   assert.deepEqual(await sw.evaluate(() => self.__mt.rawIds()), [], 'the laptop copy is gone once Drive has it');
 
