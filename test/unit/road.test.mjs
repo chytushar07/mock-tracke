@@ -71,3 +71,10 @@ test('Road to 805: a perfect 90 in each section, and hard means the 705+ band', 
   assert.equal(v.hardMin, 705);
   assert.equal(v.sections[0].hard.judged, 1, 'only the 705+ question counts');
 });
+
+test('without an official exam, the latest mock with section scores sets the gaps', () => {
+  const H = fakeH([]); H.liveScores = () => [{ id: 'm', date: '2026-12-25', kind: 'other', provider: 'Mock A', total: 655, q: 86, v: 84, di: 79 }];
+  const v = roadView(H, { target: 805, now: NOW });
+  assert.equal(v.basis, 'mock');
+  assert.equal(v.focus, 'Data Insights', 'DI 79 is furthest from 90');
+});

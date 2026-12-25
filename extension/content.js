@@ -27,6 +27,8 @@
     }
   }
 
+  // record-everything mode (raw.js, SPEC §15) runs only where this point is reached: never on ignored or hard-guarded sites
+  self.MT_RAW = { host, paused: () => paused, lastAnswer: 0, hideUi: (h) => ui.hideFor(h) };
   const EV = { Q_ENTER: 1, Q_LEAVE: 2, SELECT: 3, CLEAR: 4, TEXT: 5, MARK: 6, UNMARK: 7, FOCUS_LOST: 8, FOCUS_GAIN: 9, IDLE_START: 10, IDLE_END: 11, HOVER_OPT: 12, SCROLL: 13, SUBMIT: 14, PAUSE: 15, CALC: 16 };
   const hostMatch = (a) => (a.hosts || []).some((h) => { try { return new RegExp(h, 'i').test(host); } catch { return false; } });
   const AD = (cfg.adapters || []).find(hostMatch) || { id: 'generic' };
@@ -236,7 +238,7 @@
   const testHost = /^(localhost|127\.0\.0\.1)$/.test(host);
   const now = () => Date.now() + (testHost ? Number(document.documentElement.dataset.mtClockShift || 0) : 0);
   function T() { const t = Math.max(S.lastT, now() - S.t0); S.lastT = t; return t; }
-  function push(type, q, arg) { if (!S) return; S.buf.events.push({ t: T(), type, q: q ?? -1, arg: arg ?? null }); S.lastEvent = now(); }
+  function push(type, q, arg) { if (!S) return; S.buf.events.push({ t: T(), type, q: q ?? -1, arg: arg ?? null }); S.lastEvent = now(); if (type === EV.SELECT || type === EV.TEXT) self.MT_RAW.lastAnswer = Date.now(); }
   const CHECKPOINT_ANSWERS = 15, CHECKPOINT_MS = 30 * 60 * 1000;
   function qIndex(label) {
     const key = label.num != null ? 'n' + label.num : 't' + label.text;

@@ -19,7 +19,7 @@ export function RoadCard() {
   const target = useDerived(() => core.target()); // the target she sets under Practice test scores
   const v = useDerived((H) => roadView(H, { target }), [target]);
   const redo = useDerived((H) => redoView(H, core), [state.imgV]);
-  const official = v.basis === 'official';
+  const official = v.basis === 'official'; const fromExam = v.basis !== 'balance';
   const toScores = () => { document.getElementById('scoreband')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); setTimeout(() => { const b = document.getElementById('sc-add'); if (b && b.getAttribute('data-state') !== 'open') b.click(); }, 450); };
   const toRedo = () => document.getElementById('redoband')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const allDone = v.sections.every((s) => s.doneToday >= s.goal);
@@ -31,7 +31,7 @@ export function RoadCard() {
           <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-tight"><Icon icon={Target} size={17} animate className="text-brand" />Road to {v.target}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             {v.need >= 270 ? `A perfect 90 in each section adds up to ${v.target}.` : `Sections of about ${v.sections[0].target} each add up to ${v.target} (${v.need} in all).`}{' '}
-            {official ? `Today's mix aims at your biggest gap from your official exam of ${v.lastSections.date}.` : "No official practice exam yet, so today's mix evens out your practice. Add one to aim it at your real gaps."}
+            {fromExam ? `Today's mix aims at your biggest gap from your ${official ? 'official exam' : (v.lastSections.provider || 'mock')} of ${v.lastSections.date} (${v.lastSections.total}).` : "No official practice exam yet, so today's mix evens out your practice. Add one to aim it at your real gaps."}
           </p>
         </div>
         <Badge tone="brand" id="road-focus">Focus: {v.focus}</Badge>
@@ -46,7 +46,7 @@ export function RoadCard() {
               <Spotlight className="from-brand/15 via-brand/5 to-transparent blur-xl" size={220} />
               <div className="relative flex items-baseline justify-between gap-2">
                 <h3 className="text-sm font-semibold">{SHORT[s.name]}</h3>
-                <span className="text-xs text-muted-foreground tabular-nums">{s.current != null ? <>official <b className="text-foreground">{s.current}</b> → </> : null}target <b className="text-foreground">{s.target}</b></span>
+                <span className="text-xs text-muted-foreground tabular-nums">{s.current != null ? <>{official ? 'official' : 'mock'} <b className="text-foreground">{s.current}</b> → </> : null}target <b className="text-foreground">{s.target}</b></span>
               </div>
               <div className="relative mt-3 flex items-end justify-between">
                 <div className="text-2xl font-semibold tracking-tight tabular-nums"><span className="road-done"><CountingNumber number={s.doneToday} fromNumber={0} transition={{ stiffness: 90, damping: 50 }} /></span><span className="text-base text-muted-foreground"> / {s.goal}</span></div>

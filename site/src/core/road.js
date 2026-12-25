@@ -24,7 +24,10 @@ export function roadView(H, { target = 705, now = Date.now() } = {}) {
   const need = sumFor(target); const hardMin = hardFrom(target);
   const official = H.liveScores().filter((s) => s.kind === 'official').sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const last = official.at(-1) || null;
-  const withSecs = [...official].reverse().find((s) => SECTIONS.every((x) => Number.isInteger(s[{ Quant: 'q', Verbal: 'v', 'Data Insights': 'di' }[x]])));
+  const full = (s) => SECTIONS.every((x) => Number.isInteger(s[{ Quant: 'q', Verbal: 'v', 'Data Insights': 'di' }[x]]));
+  // An official exam with section scores comes first; without one, the latest other mock (e.g. GMAT Club) with section scores.
+  const mocks = H.liveScores().filter((s) => s.kind !== 'official' && full(s)).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const withSecs = [...official].reverse().find(full) || mocks.at(-1) || null;
   const current = withSecs ? { Quant: withSecs.q, Verbal: withSecs.v, 'Data Insights': withSecs.di } : null;
   const targets = sectionTargets(need, current);
   const today = localDay(now), since14 = now - 14 * DAY, since30 = now - 30 * DAY;
@@ -62,7 +65,7 @@ export function roadView(H, { target = 705, now = Date.now() } = {}) {
   const focus = current ? sections.reduce((a, b) => (b.gap > a.gap ? b : a)) : sections.reduce((a, b) => (b.share14 < a.share14 ? b : a));
   return {
     target, need, hardMin, sections, goal, doneToday: sections.reduce((a, s) => a + s.doneToday, 0), focus: focus.name,
-    basis: current ? 'official' : 'balance', last, lastSections: withSecs || null,
+    basis: current ? (withSecs.kind === 'official' ? 'official' : 'mock') : 'balance', last, lastSections: withSecs || null,
     daysSinceOfficial: last ? Math.floor((now - Date.parse(last.date)) / DAY) : null, sc14,
   };
 }

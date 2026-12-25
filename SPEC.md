@@ -185,3 +185,30 @@ Owner: "how can this application get me 700+", then "this for Siddhi only". A ca
 - **Today's mix:** a day = her median questions per practice day over the last 14 days (20–60, to 5). Split by weight: with official section scores, gap + 1; without, max(0.15, ⅔ − share of practice) (pushes toward a third each). Rounding goes to the biggest share. "Focus" = biggest gap, else least-practised section.
 - Footer: questions today and what's still to go; "Redo N mistakes today" (the §13.1 queue); "Add an official exam" (none yet, or the last is 21+ days old) opens the score form.
 - `site/src/core/road.js` (pure), `site/src/components/Road.tsx`; tests `test/unit/road.test.mjs`, checks in `test/e2e/web.test.mjs` (Siddhi sees it, Tushar doesn't).
+
+## 15. Record everything, work it out later (v0.8.0, owner 26 Dec 2026)
+
+Why: a whole day of GMAT Club Tests (a full mock and three section tests) left no trace, because the test screen
+(`gmatclub.com/gmat-focus-tests/`) is unlike the forum pages the gmatclub settings know; the recorder saw a page
+with "nothing answered" and dropped it. Owner: "ask if you want to record each and everything … and we do processing later".
+
+**Extension (`extension/raw.js`, a second content script).** Runs only where content.js passed its guards
+(`self.MT_RAW`): never on hard-guarded (proctoring) sites, ignored sites, or while paused.
+- Asks when: the page looks like a test (URL/title word test|quiz|exam|mock|practice|question|sectional|diagnostic,
+  and ≥ 2 choice controls or a clock on screen), the student clicked ≥ 2 times, 8 s passed after the last click, and the
+  main recorder saw no answer in the last 10 min. Card: Record everything / Not now / Never on this site
+  (`rawSites[host]`: `always` starts without asking next time, `never` never asks). Popup button "Record everything on this tab" starts it by hand.
+- Keeps: each screen (visible text ≤ 15 000 chars, same-origin frames included; a new screen = the text changed,
+  clock digits ignored, stable for 2 s), a JPEG of the tab (only when it is the visible tab; our own labels hidden),
+  what is selected (checked inputs, aria-checked/selected/pressed, drop-downs, typed answers) and clicks (text of the
+  clicked control). Never: password, card or CVV fields. A tab moving to the next page carries on the same recording.
+- Ends on Stop, pause, 10 min idle, or the tab closed for 2 min. Then Drive: pictures in `rawimg-<rid>-<k>` documents
+  (≤ 1.9 MB each), then `raw-<rid>` (screens, events, `processed: null`). The laptop copy is removed once Drive has it;
+  without Drive backup it stays on the laptop. Laptop report (pulse) lists them (`raw`, `rawSites`).
+
+**Website (Today → "Recordings to work out").** Lists `raw-*` documents not yet processed. "Work it out" (Claude key)
+or "Use claude.ai" (copy prompt, paste the answer). `codec/raw.js`: `rawPrompt` (screens with seconds on screen,
+what was selected when leaving, clicks, text; Claude must not solve questions, only read keys a screen shows),
+`sessionsFromRaw` (one session per section; time per question = its screens' seconds; sids derive from the
+recording, so doing it twice gives the same files; `recoveredFrom: 'record-everything'`). The sessions go to Drive
+like the laptop's files, and the document gets `processed: {at, sessions, questions}`.

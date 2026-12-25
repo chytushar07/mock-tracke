@@ -12,6 +12,7 @@ import { Recordings, Alerts } from '@/components/Recordings';
 import { ScoreChart } from '@/components/charts';
 import { Cat } from '@/components/Cat';
 import { RedoCard } from '@/components/Redo';
+import { UnprocessedCard } from '@/components/Unprocessed';
 import { useCore, useDerived, keep, type Screen } from '@/core/react';
 import { overview, nextView, pct, mmss, SEC_NAME } from '@/core/derive';
 import { cn } from '@/lib/utils';
@@ -44,6 +45,7 @@ export function Today({ go, streak }: { go: (s: Screen) => void; streak: any }) 
        </div>
       </div>
       <Alerts onLaptops={() => { keep('settings-open', ['laptops']); go('settings'); }} />
+      <UnprocessedCard />
       {empty ? <Empty loaded={state.loaded} /> : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-[1.3fr_1fr_1fr_1fr] lg:grid-rows-2">

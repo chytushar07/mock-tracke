@@ -62,5 +62,10 @@ export function createDriveStore({ url, profile, code }) {
     async getPulses() { return (await post({ action: 'getPulse' })).pulses || []; },
     async getState() { return (await post({ action: 'getState' })).state; },
     async putState(state) { await post({ action: 'putState', state }); },
+    // record-everything recordings (SPEC §15) live as data documents; finished sessions go in like the laptop's files
+    async docList(prefix) { return (await post({ action: 'docList', prefix })).keys || []; },
+    async docGet(key) { return (await post({ action: 'docGet', key })).doc ?? null; },
+    async docPut(key, doc) { await post({ action: 'docPut', key, doc }); },
+    async put(files) { return (await post({ action: 'put', files })).results || []; },
   };
 }

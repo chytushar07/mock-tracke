@@ -127,6 +127,8 @@ async function pulseData(reason) {
     at: new Date().toISOString(), reason, version: chrome.runtime.getManifest().version, person: dv?.person || null,
     paused: await isPaused(), siteSettings: (await getConfig())?.version ?? null, updatePending: !!updatePending, online: navigator.onLine,
     browser: (navigator.userAgent.match(/(Edg|Chrome)\/[\d.]+/) || [''])[0],
+    raw: await (async () => { const out = []; for (const rid of await rawIds()) { const r = await rawGet(rid); if (r) out.push({ host: r.host, status: r.status, screens: r.screens.length, imgs: r.imgs, start: r.startUtc }); } return out; })(),
+    rawSites: (await store.get('rawSites')).rawSites || {},
     skippedKept: hs.filter((h) => h.status === 'skipped').map((h) => ({ section: h.meta?.section || '', url: String(h.meta?.url || '').slice(0, 120), why: h.skipWhy, at: new Date(h.skippedAt || 0).toISOString() })),
     open: hs.filter((h) => h.status !== 'skipped').map((h) => ({ status: h.status, section: h.meta?.section || '', mock: h.meta?.mock || '', started: h.meta?.startUtc || null, lastActivity: h.lastActivity ? new Date(h.lastActivity).toISOString() : null, chunks: (h.seqs || []).length, detached: !!h.detachedAt })),
     outbox: { waiting: ob.length, bytes: ob.reduce((a, x) => a + (x.size || 0), 0), oldest: ob.length ? new Date(Math.min(...ob.map((x) => x.at))).toISOString() : null },
@@ -620,6 +622,89 @@ async function resume(msg, tabId) {
   }
   return { sid: null };
 }
+// ---------- record-everything mode (raw.js, SPEC §15): unprocessed recordings, worked out later by Claude ----------
+const RAW_IDLE_MS = 10 * 60e3, RAW_DOC_MAX = 1900000;
+const rawCache = new Map(); let rawQ = Promise.resolve(), rawSaveT = null;
+const rawDo = (fn) => (rawQ = rawQ.then(fn).catch((e) => { log({ level: 'warn', kind: 'raw', msg: 'Record-everything: ' + e.message }, 'rawerr:' + e.message, 600e3); return null; }));
+async function rawGet(rid) { if (rawCache.has(rid)) return rawCache.get(rid); const k = 'raw:' + rid; const r = (await store.get(k))[k] || null; if (r) rawCache.set(rid, r); return r; }
+function rawSaveSoon() { clearTimeout(rawSaveT); rawSaveT = setTimeout(rawSaveNow, 2000); }
+async function rawSaveNow() { const o = {}; for (const [rid, r] of rawCache) o['raw:' + rid] = r; if (Object.keys(o).length) await store.set(o); }
+async function rawIds() { return (await store.get('rawList')).rawList || []; }
+async function rawListSet(fn) { const l = await rawIds(); await store.set({ rawList: fn(l) }); }
+async function rawSite(msg) {
+  const { rawSites = {} } = await store.get('rawSites');
+  if (msg.mode) { rawSites[msg.host] = msg.mode; await store.set({ rawSites }); log({ kind: 'raw', msg: msg.mode === 'never' ? `Record-everything: never ask on ${msg.host}` : `Record-everything: always on ${msg.host}` }); }
+  return { mode: rawSites[msg.host] || null };
+}
+function rawStart(msg, sender) {
+  return rawDo(async () => {
+    if (await isPaused()) return { rid: null };
+    if (msg.always) await rawSite({ host: msg.host, mode: 'always' });
+    const rid = crypto.randomUUID(), t = Date.now();
+    rawCache.set(rid, { v: 1, rid, host: msg.host, url: msg.url, title: msg.title, startUtc: new Date(t).toISOString(), tzOffsetMin: -new Date().getTimezoneOffset(), tabId: sender.tab?.id ?? null, status: 'recording', lastAt: t, screens: [], events: [], imgs: 0, ext: chrome.runtime.getManifest().version });
+    await rawSaveNow(); await rawListSet((l) => [...l, rid]);
+    log({ kind: 'raw', msg: `Recording everything on ${msg.host} (asked first: this screen isn't known yet)` });
+    return { rid };
+  });
+}
+function rawContinue(msg) { return rawDo(async () => { const r = await rawGet(msg.rid); if (!r || r.status !== 'recording') return { ok: false }; return { ok: true, n: r.screens.length }; }); }
+function rawScreen(msg, sender) {
+  return rawDo(async () => {
+    const r = await rawGet(msg.rid); if (!r || r.status !== 'recording') return { ok: false };
+    r.lastAt = Date.now(); if (sender.tab?.id != null) r.tabId = sender.tab.id;
+    r.screens.push({ n: msg.n, t: msg.t, url: String(msg.url || '').slice(0, 300), title: String(msg.title || '').slice(0, 200), text: String(msg.text || '').slice(0, 15000), sel: (msg.sel || []).slice(0, 12) });
+    try { // the picture: only of this tab, only when it is the visible one
+      const tab = sender.tab; const [active] = tab ? await chrome.tabs.query({ active: true, windowId: tab.windowId }) : [];
+      if (active?.id === tab?.id) {
+        const wait = 600 - (Date.now() - lastShotAt); if (wait > 0) await new Promise((res) => setTimeout(res, wait)); lastShotAt = Date.now();
+        const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 55 });
+        await store.set({ [`rawimg:${r.rid}:${msg.n}`]: url }); r.imgs += 1;
+      }
+    } catch { /* no picture for this screen */ }
+    rawSaveSoon(); return { ok: true };
+  });
+}
+function rawEvent(msg) { return rawDo(async () => { const r = await rawGet(msg.rid); if (!r || r.status !== 'recording') return { ok: false }; r.lastAt = Date.now(); if (r.events.length < 5000) r.events.push(msg.ev); rawSaveSoon(); return { ok: true }; }); }
+function rawEnd(rid, reason) {
+  return rawDo(async () => {
+    const r = await rawGet(rid); if (!r || r.status !== 'recording') return { ok: true };
+    r.status = 'done'; r.endUtc = new Date(r.lastAt).toISOString(); r.endReason = reason;
+    if (!r.screens.length) { rawCache.delete(rid); await store.remove('raw:' + rid); await rawListSet((l) => l.filter((x) => x !== rid)); return { ok: true }; }
+    await rawSaveNow();
+    log({ kind: 'raw', msg: `Kept everything from ${r.host}: ${r.screens.length} screen(s), ${r.events.filter((e) => e.kind === 'click').length} click(s) (${reason}); Claude works out the questions on the website` });
+    return { ok: true };
+  }).then((x) => { rawUpload().catch(() => {}); return x; });
+}
+async function rawSweep() {
+  for (const rid of await rawIds()) {
+    const r = await rawGet(rid); if (!r || r.status !== 'recording') continue;
+    let alive = true; try { await chrome.tabs.get(r.tabId); } catch { alive = false; }
+    if (Date.now() - r.lastAt > RAW_IDLE_MS || (!alive && Date.now() - r.lastAt > 120e3)) await rawEnd(rid, alive ? 'idle' : 'tab-closed');
+  }
+  await rawUpload();
+}
+let rawUploading = null;
+function rawUpload() { if (!rawUploading) rawUploading = rawUploadNow().finally(() => { rawUploading = null; }); return rawUploading; }
+async function rawUploadNow() {
+  const dv = await driveSettings(); if (!dv?.person) return;
+  for (const rid of await rawIds()) {
+    const r = await rawGet(rid); if (!r || r.status !== 'done') continue;
+    const keys = r.screens.map((x) => `rawimg:${rid}:${x.n}`); const imgs = await store.get(keys);
+    // pictures first, a few per document; the main document last, so its presence means everything arrived
+    const parts = []; let cur = {}, size = 0;
+    for (const x of r.screens) { const u = imgs[`rawimg:${rid}:${x.n}`]; if (!u) continue; if (size + u.length > RAW_DOC_MAX && size) { parts.push(cur); cur = {}; size = 0; } cur[x.n] = u; size += u.length; }
+    if (size) parts.push(cur);
+    try {
+      for (let k = 0; k < parts.length; k++) await drivePost({ action: 'docPut', key: `rawimg-${rid}-${k}`, doc: { rid, k, imgs: parts[k] } });
+      const doc = { ...r, person: dv.person, imgDocs: parts.length, processed: null }; delete doc.tabId;
+      let txt = JSON.stringify(doc); for (let cap = 8000; txt.length > RAW_DOC_MAX && cap >= 1000; cap = Math.floor(cap / 2)) { doc.screens = doc.screens.map((x) => ({ ...x, text: x.text.slice(0, cap) })); txt = JSON.stringify(doc); }
+      await drivePost({ action: 'docPut', key: `raw-${rid}`, doc });
+      rawCache.delete(rid); await store.remove(['raw:' + rid, ...keys]); await rawListSet((l) => l.filter((x) => x !== rid));
+      log({ kind: 'drive', msg: `Sent an unprocessed recording (${r.host}, ${r.screens.length} screen(s)) to ${dv.person}'s Google Drive` });
+    } catch (e) { await store.set({ driveLast: { at: Date.now(), error: e.message } }); return; }
+  }
+}
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'sweep') rawSweep().catch(() => {}); });
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const tabId = sender.tab?.id;
   const p = msg?.type === 'flush' ? onFlush(msg, tabId)
@@ -636,6 +721,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     : msg?.type === 'resume' ? resume(msg, tabId)
     : msg?.type === 'detached' ? onDetached(msg.sid, msg.graceMs)
     : msg?.type === 'shot' ? onShot(msg, sender)
+    : msg?.type === 'rawSite' ? rawSite(msg)
+    : msg?.type === 'rawStart' ? rawStart(msg, sender)
+    : msg?.type === 'rawContinue' ? rawContinue(msg)
+    : msg?.type === 'rawScreen' ? rawScreen(msg, sender)
+    : msg?.type === 'rawEvent' ? rawEvent(msg)
+    : msg?.type === 'rawEnd' ? rawEnd(msg.rid, msg.reason || 'stopped')
     : msg?.type === 'log' ? log({ level: msg.level || 'info', kind: msg.kind || 'content', host: msg.host, msg: msg.msg }, msg.level === 'error' ? 'e:' + msg.msg : null).then(() => ({ ok: true }))
     : msg?.type === 'resave' ? resaveAll()
     : msg?.type === 'clearWarnings' ? store.set({ warnings: [] }).then(() => ({ ok: true }))
@@ -668,10 +759,11 @@ async function setPaused(v) {
   for (const t of await chrome.tabs.query({}).catch(() => [])) chrome.tabs.sendMessage(t.id, { type: v ? 'pause' : 'resume' }).catch(() => {});
   if (v) setTimeout(async () => { // sessions whose page is gone (cut off) can't hear "pause": save them here
     for (const h of await headers()) if (h.status === 'recording') await finalize(h.sid, 'paused').catch(() => {});
+    for (const rid of await rawIds()) { const r = await rawGet(rid); if (r?.status === 'recording') await rawEnd(rid, 'paused'); }
   }, 3000);
   setTimeout(() => sendPulse(v ? 'paused' : 'started', true).catch(() => {}), 5000);
 }
 chrome.commands.onCommand.addListener(async (cmd) => { if (cmd === 'toggle-recording') setPaused(!(await isPaused())); });
 isPaused().then((p) => p && chrome.action.setBadgeText({ text: 'II' }).catch(() => {}));
 // test hook (used by the automated end-to-end tests only)
-self.__mt = { sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies, setPaused, isPaused, driveSetup, flushOutbox, outboxAll, driveStatus, sendPulse, pulseData, saveSkipped, folderListing };
+self.__mt = { rawSweep, rawUpload, rawIds, rawGet, rawEnd, rawSaveNow, sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies, setPaused, isPaused, driveSetup, flushOutbox, outboxAll, driveStatus, sendPulse, pulseData, saveSkipped, folderListing };

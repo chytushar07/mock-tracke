@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>Practice Test</title>
+<!-- A made-up test screen Mock Tracker has no settings for (like GMAT Club Tests): no question number,
+     choices are role=radio divs, one URL for every question, a ticking clock. -->
+<style>.o{border:1px solid #ccc;padding:8px;margin:4px;cursor:pointer;width:300px}.o[aria-checked=true]{background:#cde}</style>
+<div id="clock">29:59</div><div id="q"></div><div id="opts"></div><button id="next">Next</button>
+<script>
+const Q = [['If 3x + 5 = 20, what is x?', ['3', '5', '7', '15', '25']], ['Which word best completes the argument about rivers?', ['flood', 'drought', 'delta', 'canal', 'dam']], ['What is 12% of 250?', ['20', '25', '30', '35', '40']]];
+let k = 0, sec = 1799;
+setInterval(() => { sec--; document.getElementById('clock').textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); }, 1000);
+function show() {
+  document.getElementById('q').textContent = Q[k][0];
+  const o = document.getElementById('opts'); o.innerHTML = '';
+  for (const t of Q[k][1]) { const d = document.createElement('div'); d.className = 'o'; d.setAttribute('role', 'radio'); d.setAttribute('aria-checked', 'false'); d.textContent = t; d.onclick = () => { for (const x of o.children) x.setAttribute('aria-checked', 'false'); d.setAttribute('aria-checked', 'true'); }; o.appendChild(d); }
+}
+document.getElementById('next').onclick = () => { if (k < Q.length - 1) { k++; show(); } else document.body.innerHTML = '<h1>Test finished</h1><p>Your score: 2 of 3</p>'; };
+show();
+</script>

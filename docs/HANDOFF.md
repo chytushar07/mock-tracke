@@ -443,3 +443,4 @@ The private details (passcodes, ready-to-run commands, the laptop's device name)
 - **Stencil:** the question's cleaned HTML saved inside its image.
 - **Junk / noise:** recordings that aren't practice (see 6.5).
 - **Tidy:** filling in type and section, and dropping a fake passage (see 6.5).
+- **Record everything (extension v0.8.0, SPEC §15):** on a test screen it doesn't know, the extension asks "Record everything?" and keeps every screen, picture, selection and click; Drive gets `data/raw-<rid>.json` (+ `rawimg-…` pictures). The website's Today card "Recordings to work out" has Claude turn them into normal sessions (`codec/raw.js`). Nothing is asked on proctored or ignored sites or while paused.

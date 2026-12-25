@@ -1,7 +1,8 @@
 // Mock Tracker data core: everything the website does except drawing it. Ported from web/app.js (v0.7) on 16 Dec 2026:
 // the same folder sync, Google Drive load and backup, Claude labels / answer checks / reports, scores and laptop
 // reports, now as a store the React screens subscribe to. Messages that used to be written into the page are state.
-import { decode } from '../../../codec/mtpng.js';
+import { decode, encodeSession, fileName } from '../../../codec/mtpng.js';
+import { rawPrompt, sessionsFromRaw } from '../../../codec/raw.js';
 import { History } from '../../../codec/history.js';
 import { promptFromStencil } from '../../../codec/stencil.js';
 import { validScore, isTotal, DEFAULT_TARGET } from '../../../codec/score.js';
@@ -61,13 +62,13 @@ export function createCore(PROFILE) {
   const apiKey = () => lsGet(pkey(LS.key));
   const modelName = () => lsGet(pkey(LS.model)) || 'claude-sonnet-5-5';
   const aiReady = () => !!sample || !!apiKey();
-  async function askClaude(prompt, { json = false, tier = 'default', onText } = {}) {
+  async function askClaude(prompt, { json = false, tier = 'default', onText, maxTokens } = {}) {
     if (sample) return json ? sample.json(prompt, { modelTier: tier }) : (await sample(prompt, { modelTier: tier, onText })).text;
     const key = apiKey(); if (!key) throw Object.assign(new Error('No Claude access'), { code: 'no_ai' });
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-      body: JSON.stringify({ model: modelName(), max_tokens: json ? 8000 : 3000, messages: [{ role: 'user', content: prompt }] }),
+      body: JSON.stringify({ model: modelName(), max_tokens: maxTokens || (json ? 8000 : 3000), messages: [{ role: 'user', content: prompt }] }),
     });
     if (r.status === 429 || r.status === 529) throw Object.assign(new Error('busy'), { code: 'rate_limited' });
     if (!r.ok) throw new Error(`Claude API ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -446,6 +447,48 @@ GMAT Focus
     note('info', `Laptops: ${pulses.length} report(s) for ${PROFILE}`);
   }
 
+  // ---------- record-everything recordings (SPEC §15): Claude works out the questions ----------
+  const rawDocs = new Map();
+  async function loadRaw() {
+    if (!store?.docList) return;
+    try {
+      const keys = (await store.docList('raw-')).filter((k) => /^raw-[0-9a-f-]{36}$/.test(k));
+      const docs = await Promise.all(keys.map((k) => (rawDocs.has(k) ? rawDocs.get(k) : store.docGet(k).catch(() => null))));
+      keys.forEach((k, i) => docs[i] && rawDocs.set(k, docs[i]));
+      const list = docs.filter((d) => d && !d.processed && d.screens?.length).map((d) => ({ rid: d.rid, host: d.host, startUtc: d.startUtc, endUtc: d.endUtc, screens: d.screens.length, clicks: (d.events || []).filter((e) => e.kind === 'click').length }))
+        .sort((a, b) => String(b.startUtc).localeCompare(String(a.startUtc)));
+      set({ raw: list });
+    } catch (e) { note('warn', 'Unprocessed recordings: ' + (e?.message || e)); }
+  }
+  const rawPromptFor = (rid) => { const d = rawDocs.get('raw-' + rid); return d ? rawPrompt(d) : ''; };
+  async function processRaw(rid, pasted = '') {
+    const d = rawDocs.get('raw-' + rid); if (!d || !store) return { ok: false, error: 'This recording is not loaded.' };
+    set({ rawBusy: rid, rawNote: pasted ? 'Saving…' : 'Claude is reading the screens… (about a minute)' });
+    try {
+      const reply = pasted || await askClaude(rawPrompt(d), { tier: 'complex', maxTokens: 16000 });
+      const sessions = sessionsFromRaw(d, reply, PROFILE);
+      if (!sessions.length || !sessions.some((s) => s.questions.length)) throw new Error('Claude found no questions in this recording.');
+      const files = [], local = [];
+      for (const s of sessions) {
+        const bytes = await encodeSession(s); const rel = fileName(s.meta).replace(/^MockTracker\//, '');
+        const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+        let b64 = ''; for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        files.push({ path: rel, sha256: sha, data: btoa(b64) }); local.push(new File([bytes], rel.split('/').pop(), { type: 'image/png' }));
+      }
+      await store.put(files);
+      const n = sessions.reduce((a, s) => a + s.questions.length, 0);
+      const done = { ...d, processed: { at: new Date().toISOString(), sessions: sessions.map((s) => s.meta.sid), questions: n } };
+      await store.docPut('raw-' + rid, done); rawDocs.set('raw-' + rid, done);
+      await ingestFiles(local);
+      note('info', `Worked out ${n} question(s) from a recording on ${d.host}: ${sessions.map((s) => `${s.meta.section} ${s.questions.length}`).join(', ')}`);
+      set({ rawBusy: null, rawNote: `Done: ${n} question(s) added (${sessions.map((s) => `${s.meta.section} ${s.questions.length}`).join(', ')}).` });
+      await loadRaw(); return { ok: true, n };
+    } catch (e) {
+      set({ rawBusy: null, rawNote: 'Not done: ' + (e?.message || e) });
+      return { ok: false, error: String(e?.message || e) };
+    }
+  }
+
   // ---------- start: Drive (GitHub Pages), claude.ai storage, or this browser only ----------
   async function start() {
     const use = window.claude?.use;
@@ -485,6 +528,7 @@ GMAT Focus
         if (lazyPics.size) parts.push(`${lazyPics.size} picture(s) load as you scroll`);
         const info = `${PROFILE}'s history comes from Google Drive: ${parts.join(', ')}.`;
         note('info', info); set({ storeInfo: info, sync: 'Up to date with Google Drive' });
+        loadRaw();
         store.getPulses().then((list) => { const probs = laptopProblems(list); set({ laptopWarnings: probs, pulses: list.sort((a, b) => String(b.data?.at).localeCompare(String(a.data?.at))) }); if (probs.length) note('warn', 'Laptops: ' + probs.join(' | ')); }).catch(() => {});
       } catch (e) { note('error', 'Drive load failed: ' + (e?.message || e)); applyState(local, true); set({ sync: '', store: `Google Drive could not be reached (${e.message}). Showing what this browser kept; try reloading.` }); }
       emit({ progress: null, loaded: true }, true); return;
@@ -512,7 +556,7 @@ GMAT Focus
     // recordings
     ingestFiles, filesFromDrop, chooseFolder, changeFolder, syncNow, skipStrangers, driveConnect,
     // Claude
-    aiReady, isSample: () => !!sample, apiKey, modelName, labelAll, verifyKeys, writeReport, reportPrompt,
+    aiReady, isSample: () => !!sample, rawPromptFor, processRaw, loadRaw, apiKey, modelName, labelAll, verifyKeys, writeReport, reportPrompt,
     saveKey(key, model) { lsSet(pkey(LS.key), String(key || '').trim()); lsSet(pkey(LS.model), String(model || '').trim()); set({ keyMsg: apiKey() ? 'Saved in this browser only.' : 'Removed.' }); touch(); },
     forgetKey() { lsSet(pkey(LS.key), ''); set({ keyMsg: 'Key removed from this browser.' }); touch(); },
     showReport(text) { set({ report: { text, working: false, note: '' } }); },

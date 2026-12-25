@@ -47,6 +47,12 @@ $('copylog').onclick = async () => {
 };
 refresh(); setInterval(refresh, 1500);
 
+// record-everything mode for a screen Mock Tracker doesn't know (SPEC §15)
+$('rawnow').onclick = async () => {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const r = tab ? await chrome.tabs.sendMessage(tab.id, { type: 'rawNow' }).catch(() => null) : null;
+  $('rawnow').textContent = r?.ok ? 'Recording everything on this tab ✓' : 'Not on this page (blocked site, or reload the page first)';
+};
 // the cheering cat on practice pages (on unless switched off here)
 chrome.storage.local.get('cheerOff', (v) => { $('cheer').checked = !v?.cheerOff; });
 $('cheer').onchange = () => chrome.storage.local.set({ cheerOff: !$('cheer').checked });
