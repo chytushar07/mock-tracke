@@ -195,7 +195,7 @@ with "nothing answered" and dropped it. Owner: "ask if you want to record each a
 **Extension (`extension/raw.js`, a second content script).** Runs only where content.js passed its guards
 (`self.MT_RAW`): never on hard-guarded (proctoring) sites, ignored sites, or while paused.
 - Asks when: the page looks like a test (URL/title word test|quiz|exam|mock|practice|question|sectional|diagnostic,
-  and ≥ 2 choice controls or a clock on screen), the student clicked ≥ 2 times, 8 s passed after the last click, and the
+  and ≥ 2 choice controls or a clock on screen: any element showing only m:ss or h:mm:ss), the student clicked ≥ 2 times, 8 s passed after the last click, and the
   main recorder saw no answer in the last 10 min. Card: Record everything / Not now / Never on this site
   (`rawSites[host]`: `always` starts without asking next time, `never` never asks). Popup button "Record everything on this tab" starts it by hand.
 - Keeps: each screen (visible text ≤ 15 000 chars, same-origin frames included; a new screen = the text changed,

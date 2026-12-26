@@ -38,7 +38,9 @@
     return [...new Set(out.filter(Boolean))].slice(0, 12);
   }
   const choiceCount = () => document.querySelectorAll('input[type=radio], input[type=checkbox], [role=radio], [role=option], [role=checkbox], select').length;
-  const clockShown = () => /\b\d{1,2}:\d{2}(:\d{2})?\b/.test((document.body?.innerText || '').slice(0, 3000));
+  // a test's clock: an element showing only "m:ss" or "h:mm:ss" (GMAT Club's menu alone is longer than any fixed text window)
+  const CLOCK = /^\d{1,2}:\d{2}(:\d{2})?$/;
+  const clockShown = () => { const els = document.querySelectorAll('div, span, p, time, b, strong, td, li'); for (let k = 0; k < els.length && k < 8000; k++) { const e = els[k]; if (e.childElementCount <= 1 && CLOCK.test((e.textContent || '').trim())) return true; } return false; };
   const questionish = () => QUESTIONISH.test(location.href + ' ' + document.title) && (choiceCount() >= 2 || clockShown());
 
   // ---------- on-page card and pill (never in screenshots) ----------

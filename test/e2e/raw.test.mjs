@@ -48,6 +48,13 @@ test('an unknown test screen: asks, records every screen and choice, sends it to
   assert.match(Object.values(call({ action: 'docGet', key: `rawimg-${rid}-0` }).doc.imgs)[0], /^data:image\/jpeg;base64,/);
   assert.deepEqual(await sw.evaluate(() => self.__mt.rawIds()), [], 'the laptop copy is gone once Drive has it');
 
+  // like GMAT Club Tests: plain divs for answers and a long menu before the clock; the site is now "always", so it starts by itself
+  await sw.evaluate(() => chrome.storage.local.set({ rawSites: {} }));
+  const p3 = await ctx.newPage(); await p3.goto('http://127.0.0.1:8765/unknown-test2.html'); await wait(1500);
+  await p3.locator('.ans').nth(0).click(); await wait(300); await p3.locator('.ans').nth(1).click();
+  await p3.waitForFunction(() => !document.querySelector('[data-mock-tracker-raw]')?.shadowRoot?.querySelector('.c')?.hidden, null, { timeout: 20000 });
+  await p3.close();
+
   // "Never on this site": no question again
   await sw.evaluate(() => chrome.storage.local.set({ rawSites: { '127.0.0.1': 'never' } }));
   const p2 = await ctx.newPage(); await p2.goto('http://127.0.0.1:8765/unknown-test.html'); await wait(1200);
