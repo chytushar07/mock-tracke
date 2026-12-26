@@ -487,6 +487,7 @@
       lastLabelText = st.label.text; lastLabelSent = t0; send({ type: 'frameLabel', text: st.label.text, num: st.label.num, section: st.section });
     }
     const ok = !!st.label && (st.opt.els.length >= 2 || (!!st.tita && !st.label.shared));
+    if (ok) self.MT_RAW.seen = t0; // raw.js: a question is on screen (also while paused, to offer Start)
     if (paused) { if (S) end('paused'); return; }
     if (!S) {
       seenOk = ok || (forced && (st.label || st.opt.els.length >= 2)) ? seenOk + 1 : 0;

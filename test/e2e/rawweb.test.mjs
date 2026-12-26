@@ -19,6 +19,9 @@ test('website: a waiting recording is worked out with a pasted Claude answer and
   const gas = fakeAppsScript();
   const call = (body) => JSON.parse(gas.post(JSON.stringify({ name: 'Siddhi', code: '0507', ...body })));
   assert.equal(call({ action: 'docPut', key: 'raw-' + RID, doc: raw }).ok, true);
+  // a GMAT Club test the extension read from its results page: added to Sessions with no click (SPEC §15.2)
+  call({ action: 'docPut', key: 'gct-1234567', doc: { v: 1, id: '1234567', title: 'Full Test - Dec 25, 2026', total: 655, completed: 'Dec 26, 2026 12:47 PM', tzOffsetMin: 330, usedMin: 10, url: 'https://gmatclub.com/gmat-focus-tests/results-1234567.html', processed: null,
+    sections: { Verbal: [{ n: '1', qid: 'V06-23', topic: 'Resolve a Paradox · Critical Reasoning', result: 'C', difficulty: 'M', time: '1:35' }], 'Data Insights': [{ n: '1', qid: 'I12-29', topic: 'Two-Part Analysis Data Insights', result: 'I', difficulty: 'H', time: '2:59' }] } } });
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     if (u.pathname === '/exec') { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(gas.post(b)); }); return; }
@@ -47,7 +50,10 @@ test('website: a waiting recording is worked out with a pasted Claude answer and
   assert.ok(call({ action: 'docGet', key: 'raw-' + RID }).doc.processed?.questions === 2, 'marked done in Drive');
   const listed = Object.values(call({ action: 'list', known: {} }).months || {}).flatMap((m) => (m.files || m).map((f) => f.path || f));
   assert.ok(listed.some((p) => /2026-12-25_.*_GMAT_gmatclub\.com_.*Quant/.test(p)), 'the session file is in Drive: ' + listed.join(','));
+  assert.equal(call({ action: 'docGet', key: 'gct-1234567' }).doc.processed?.questions, 2, 'the GMAT Club test was added by itself');
   await page.click('[data-nav="sessions"]'); await page.waitForTimeout(800);
-  assert.match(await page.textContent('body'), /GMAT Club Tests Quant/);
+  assert.match(await page.textContent('body'), /GMAT Club Tests · full mock 655/, 'the newest session is the imported test');
+  await page.click('[data-nav="today"]'); await page.waitForTimeout(1500);
+  assert.match(await page.locator('#kpi-questions').innerText(), /(^|\D)4(\D|$)/, 'both recordings count: 2 worked out by Claude + 2 from GMAT Club');
   assert.deepEqual(errors, []);
 });

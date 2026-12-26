@@ -13,6 +13,7 @@
   const send = (msg) => { try { return chrome.runtime.sendMessage(msg).catch(() => null); } catch { return Promise.resolve(null); } };
   const QUESTIONISH = /test|quiz|exam|mock|practice|question|sectional|diagnostic/i;
   const ASK_AFTER_CLICKS = 2, ASK_WAIT_MS = 8000;
+  let pz = null, pzNo = false, pzClicks = 0;
   let R = null, site = null, clicks = 0, lastClickAt = 0, asked = false, card = null, pill = null, root = null, hostEl = null;
 
   // ---------- reading the page ----------
@@ -53,12 +54,16 @@
       .c{width:300px;font:13px/1.4 system-ui,Segoe UI,sans-serif;color:#1b1d26;background:#fff;border:1px solid #e4e4e7;border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.15)}
       .c b{display:block;font-size:14px;margin-bottom:2px}.c small{color:#5d6070}.r{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
       button{font:600 12px system-ui,Segoe UI,sans-serif;border-radius:999px;padding:6px 11px;border:1px solid #e4e4e7;background:#fff;color:#1b1d26;cursor:pointer}
-      button.y{background:#c2185b;border-color:#c2185b;color:#fff}.p{display:flex;align-items:center;gap:8px;font:600 12px system-ui,Segoe UI,sans-serif;color:#fff;background:#1b1d26;border-radius:999px;padding:7px 8px 7px 12px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+      button.y,button.zy{background:#c2185b;border-color:#c2185b;color:#fff}.p{display:flex;align-items:center;gap:8px;font:600 12px system-ui,Segoe UI,sans-serif;color:#fff;background:#1b1d26;border-radius:999px;padding:7px 8px 7px 12px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
       .d{width:10px;height:10px;border-radius:50%;background:#c2185b}.p button{padding:4px 9px;border:0}[hidden]{display:none}</style>
       <div class="c" hidden><b>Record everything on this page?</b><small>Mock Tracker doesn't know this screen yet. It can keep every screen and click now, and work out the questions later with Claude.</small>
       <div class="r"><button class="y">Record everything</button><button class="n">Not now</button><button class="v">Never on this site</button></div></div>
+      <div class="c z" hidden><b>Mock Tracker is paused</b><small>This page looks like a question or a test, and nothing is being recorded.</small>
+      <div class="r"><button class="zy">Start recording</button><button class="zn">Not now</button></div></div>
       <div class="p" hidden><span class="d"></span><span class="t"></span><button class="s">Stop</button></div>`;
-    card = root.querySelector('.c'); pill = root.querySelector('.p');
+    card = root.querySelector('.c:not(.z)'); pill = root.querySelector('.p'); pz = root.querySelector('.z');
+    root.querySelector('.zy').onclick = () => { pz.hidden = true; send({ type: 'setPaused', value: false }); };
+    root.querySelector('.zn').onclick = () => { pz.hidden = true; pzNo = true; };
     root.querySelector('.y').onclick = () => { card.hidden = true; start(true); };
     root.querySelector('.n').onclick = () => { card.hidden = true; };
     root.querySelector('.v').onclick = () => { card.hidden = true; send({ type: 'rawSite', host, mode: 'never' }); site = 'never'; };
@@ -91,7 +96,13 @@
   }
   function tick() {
     const paused = M.paused();
-    if (paused) { if (R) stop('paused'); return; }
+    if (paused) {
+      if (R) stop('paused');
+      // paused on a question or test page: say so once per page, after the first click (today's mock was mostly missed this way)
+      if (!pzNo && clicks > pzClicks && (Date.now() - (M.seen || 0) < 5000 || questionish())) { mount(); pz.hidden = false; }
+      return;
+    }
+    if (pz && !pz.hidden) pz.hidden = true;
     if (!R) {
       if (site === 'never' || asked || !site) return;
       const waited = clicks >= ASK_AFTER_CLICKS && Date.now() - lastClickAt > ASK_WAIT_MS;

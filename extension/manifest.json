@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Mock Tracker",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Records your CAT/GMAT practice mocks (time, answer changes, questions) into one PNG per section.",
   "permissions": [
     "storage",
@@ -30,7 +30,8 @@
         "guard.js",
         "adapters.js",
         "content.js",
-        "raw.js"
+        "raw.js",
+        "gct.js"
       ],
       "all_frames": true,
       "run_at": "document_idle",

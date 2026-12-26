@@ -704,7 +704,23 @@ async function rawUploadNow() {
     } catch (e) { await store.set({ driveLast: { at: Date.now(), error: e.message } }); return; }
   }
 }
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'sweep') rawSweep().catch(() => {}); });
+// GMAT Club Tests results pages (gct.js, SPEC §15.2): the review table of a finished test, sent to Drive once
+async function gctSeen(id) { const { gctDone = {} } = await store.get('gctDone'); return { seen: !!gctDone[id] }; }
+async function gctSave(doc) {
+  const { gctPending = {} } = await store.get('gctPending'); gctPending[doc.id] = doc; await store.set({ gctPending });
+  log({ kind: 'raw', msg: `Read GMAT Club test ${doc.id} (${doc.title}): ${Object.entries(doc.sections).map(([k, r]) => `${k} ${r.length}`).join(', ')}` });
+  await gctFlush(); return { ok: true };
+}
+async function gctFlush() {
+  const dv = await driveSettings(); if (!dv?.person) return;
+  const { gctPending = {}, gctDone = {} } = await store.get(['gctPending', 'gctDone']);
+  for (const [id, doc] of Object.entries(gctPending)) {
+    try { await drivePost({ action: 'docPut', key: `gct-${id}`, doc: { ...doc, person: dv.person } }); } catch { return; }
+    delete gctPending[id]; gctDone[id] = Date.now(); await store.set({ gctPending, gctDone });
+    log({ kind: 'drive', msg: `Sent GMAT Club test ${id} to ${dv.person}'s Google Drive; the website adds it to Sessions` });
+  }
+}
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'sweep') { rawSweep().catch(() => {}); gctFlush().catch(() => {}); } });
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const tabId = sender.tab?.id;
   const p = msg?.type === 'flush' ? onFlush(msg, tabId)
@@ -721,6 +737,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     : msg?.type === 'resume' ? resume(msg, tabId)
     : msg?.type === 'detached' ? onDetached(msg.sid, msg.graceMs)
     : msg?.type === 'shot' ? onShot(msg, sender)
+    : msg?.type === 'gctSeen' ? gctSeen(msg.id)
+    : msg?.type === 'gctSave' ? gctSave(msg.doc)
     : msg?.type === 'rawSite' ? rawSite(msg)
     : msg?.type === 'rawStart' ? rawStart(msg, sender)
     : msg?.type === 'rawContinue' ? rawContinue(msg)
@@ -766,4 +784,4 @@ async function setPaused(v) {
 chrome.commands.onCommand.addListener(async (cmd) => { if (cmd === 'toggle-recording') setPaused(!(await isPaused())); });
 isPaused().then((p) => p && chrome.action.setBadgeText({ text: 'II' }).catch(() => {}));
 // test hook (used by the automated end-to-end tests only)
-self.__mt = { rawSweep, rawUpload, rawIds, rawGet, rawEnd, rawSaveNow, sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies, setPaused, isPaused, driveSetup, flushOutbox, outboxAll, driveStatus, sendPulse, pulseData, saveSkipped, folderListing };
+self.__mt = { gctFlush, rawSweep, rawUpload, rawIds, rawGet, rawEnd, rawSaveNow, sweep, finalize, headers, fetchConfig, getConfig, log, allowSite, resaveAll, allCopies, setPaused, isPaused, driveSetup, flushOutbox, outboxAll, driveStatus, sendPulse, pulseData, saveSkipped, folderListing };

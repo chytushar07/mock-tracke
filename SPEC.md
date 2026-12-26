@@ -212,3 +212,16 @@ what was selected when leaving, clicks, text; Claude must not solve questions, o
 `sessionsFromRaw` (one session per section; time per question = its screens' seconds; sids derive from the
 recording, so doing it twice gives the same files; `recoveredFrom: 'record-everything'`). The sessions go to Drive
 like the laptop's files, and the document gets `processed: {at, sessions, questions}`.
+
+### 15.1 Paused on a test (v0.8.2)
+While paused, the first click on a page where the recorder sees a question (`MT_RAW.seen`) or that looks like a test
+shows "Mock Tracker is paused — Start recording / Not now" (raw.js `.z`). Start sends `setPaused false`. Why: on 26 Dec a full mock ran mostly while paused.
+
+### 15.2 GMAT Club Tests results pages (v0.8.2)
+`extension/gct.js`: on `gmatclub.com/gmat-focus-tests/results-<id>.html` (not paused, guards passed) it clicks each
+section button and "Show all", reads the review table (question ID, topic, right/wrong, difficulty, "your time") plus the
+completion time, time used and total, and sends `gct-<id>` to Drive once (`gctDone`; retried from the sweep without
+Drive). The website imports unprocessed `gct-*` documents with no click (`core.loadGct` → `codec/gct.js` → Drive files),
+skipping sections already there. Session ids are SHA-1 of `gct|<id>|<section>`; `fp: gct:<ID>`. GMAT Club locks the
+review once paid access ends, so `History.tidy` links each such question to a search for its public forum thread
+(`History.gctLink`). Question text and the chosen option are not in the table.

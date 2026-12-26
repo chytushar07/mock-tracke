@@ -3,6 +3,7 @@
 // reports, now as a store the React screens subscribe to. Messages that used to be written into the page are state.
 import { decode, encodeSession, fileName } from '../../../codec/mtpng.js';
 import { rawPrompt, sessionsFromRaw } from '../../../codec/raw.js';
+import { gctSessions } from '../../../codec/gct.js';
 import { History } from '../../../codec/history.js';
 import { promptFromStencil } from '../../../codec/stencil.js';
 import { validScore, isTotal, DEFAULT_TARGET } from '../../../codec/score.js';
@@ -460,6 +461,32 @@ GMAT Focus
       set({ raw: list });
     } catch (e) { note('warn', 'Unprocessed recordings: ' + (e?.message || e)); }
   }
+  async function uploadSessions(sessions) { // new sessions → Drive (like the laptop's files) and this page
+    const files = [], local = [];
+    for (const s of sessions) {
+      const bytes = await encodeSession(s); const rel = fileName(s.meta).replace(/^MockTracker\//, '');
+      const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      let b64 = ''; for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      files.push({ path: rel, sha256: sha, data: btoa(b64) }); local.push(new File([bytes], rel.split('/').pop(), { type: 'image/png' }));
+    }
+    if (files.length) await store.put(files);
+    return local; // the caller adds these to this page once Drive has them and the source is marked done
+  }
+  // GMAT Club Tests the extension read from their results page (SPEC §15.2): added to Sessions with no click
+  async function loadGct() {
+    if (!store?.docList) return;
+    try {
+      for (const key of (await store.docList('gct-')).filter((k) => /^gct-\d+$/.test(k))) {
+        const d = await store.docGet(key).catch(() => null); if (!d || d.processed) continue;
+        const sessions = (await gctSessions(d, PROFILE)).filter((s) => !H.byId.has(s.meta.sid));
+        const local = await uploadSessions(sessions);
+        const n = sessions.reduce((a, s) => a + s.questions.length, 0);
+        await store.docPut(key, { ...d, processed: { at: new Date().toISOString(), sessions: sessions.map((s) => s.meta.sid), questions: n } });
+        if (local.length) await ingestFiles(local);
+        if (n) note('info', `Added a GMAT Club test (${d.title || d.id}): ${sessions.map((s) => `${s.meta.section} ${s.questions.length}`).join(', ')}`);
+      }
+    } catch (e) { note('warn', 'GMAT Club Tests import: ' + (e?.message || e)); }
+  }
   const rawPromptFor = (rid) => { const d = rawDocs.get('raw-' + rid); return d ? rawPrompt(d) : ''; };
   async function processRaw(rid, pasted = '') {
     const d = rawDocs.get('raw-' + rid); if (!d || !store) return { ok: false, error: 'This recording is not loaded.' };
@@ -468,19 +495,13 @@ GMAT Focus
       const reply = pasted || await askClaude(rawPrompt(d), { tier: 'complex', maxTokens: 16000 });
       const sessions = sessionsFromRaw(d, reply, PROFILE);
       if (!sessions.length || !sessions.some((s) => s.questions.length)) throw new Error('Claude found no questions in this recording.');
-      const files = [], local = [];
-      for (const s of sessions) {
-        const bytes = await encodeSession(s); const rel = fileName(s.meta).replace(/^MockTracker\//, '');
-        const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
-        let b64 = ''; for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        files.push({ path: rel, sha256: sha, data: btoa(b64) }); local.push(new File([bytes], rel.split('/').pop(), { type: 'image/png' }));
-      }
-      await store.put(files);
+      const local = await uploadSessions(sessions);
       const n = sessions.reduce((a, s) => a + s.questions.length, 0);
       const done = { ...d, processed: { at: new Date().toISOString(), sessions: sessions.map((s) => s.meta.sid), questions: n } };
       await store.docPut('raw-' + rid, done); rawDocs.set('raw-' + rid, done);
       await ingestFiles(local);
       note('info', `Worked out ${n} question(s) from a recording on ${d.host}: ${sessions.map((s) => `${s.meta.section} ${s.questions.length}`).join(', ')}`);
+      set({ raw: (state.raw || []).filter((r) => r.rid !== rid) });
       set({ rawBusy: null, rawNote: `Done: ${n} question(s) added (${sessions.map((s) => `${s.meta.section} ${s.questions.length}`).join(', ')}).` });
       await loadRaw(); return { ok: true, n };
     } catch (e) {
@@ -528,7 +549,7 @@ GMAT Focus
         if (lazyPics.size) parts.push(`${lazyPics.size} picture(s) load as you scroll`);
         const info = `${PROFILE}'s history comes from Google Drive: ${parts.join(', ')}.`;
         note('info', info); set({ storeInfo: info, sync: 'Up to date with Google Drive' });
-        loadRaw();
+        loadRaw(); loadGct();
         store.getPulses().then((list) => { const probs = laptopProblems(list); set({ laptopWarnings: probs, pulses: list.sort((a, b) => String(b.data?.at).localeCompare(String(a.data?.at))) }); if (probs.length) note('warn', 'Laptops: ' + probs.join(' | ')); }).catch(() => {});
       } catch (e) { note('error', 'Drive load failed: ' + (e?.message || e)); applyState(local, true); set({ sync: '', store: `Google Drive could not be reached (${e.message}). Showing what this browser kept; try reloading.` }); }
       emit({ progress: null, loaded: true }, true); return;

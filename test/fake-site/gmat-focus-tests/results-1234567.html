@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>Free GMAT Practice Test (Mock Tests) | GMAT Focus Edition</title>
+<!-- Made-up results page shaped like GMAT Club Tests' (25-26 Dec 2026): section buttons, a review table that shows
+     8 rows until "Show all", ID / topic / result / difficulty / "your time vs avg". No real questions. -->
+<main>
+<h1>Full Test - Dec 25, 2026</h1>
+<p>Completed on Dec 26, 2026 12:47 PM GMT+5:30 • Standard Mode • 0h 9m used across the whole test</p>
+<p>YOUR OVERALL SCORE
+655
+/ 805</p>
+<div><button>Quant · 10</button><button>Verbal · 2</button></div>
+<a href="#" id="all">Show all 10</a>
+<table><thead><tr><th>#</th><th>ID</th><th>Type</th><th>Result</th><th>Difficulty</th><th>Time</th></tr></thead><tbody></tbody></table>
+</main>
+<script>
+const D = { Quant: Array.from({ length: 10 }, (_, k) => [String(k + 1), 'X0' + k + '-1' + k, 'Made-up topic ' + k + ' Quantitative · Problem Solving', k % 3 ? 'Correct' : 'Incorrect', k < 5 ? 'Medium' : 'Hard', '0:4' + k + ' vs 1:30 avg Fast']),
+  Verbal: [['1', 'Y01-01', 'Weaken Verbal · Critical Reasoning', 'Correct', 'Medium', '1:05 vs 1:30 avg Fast'], ['2', 'Y01-02', 'Long Passage Verbal · Reading Comprehension (RC)', 'Incorrect', 'Hard', '0:20 vs 0:45 avg Fast']] };
+let cur = 'Quant', all = false;
+function draw() { const rows = all ? D[cur] : D[cur].slice(0, 8); document.querySelector('tbody').innerHTML = rows.map((r) => '<tr>' + r.map((c) => '<td>' + c + '</td>').join('') + '</tr>').join(''); document.getElementById('all').textContent = 'Show all ' + D[cur].length; document.getElementById('all').style.display = all || D[cur].length <= 8 ? 'none' : ''; }
+document.querySelectorAll('button').forEach((b) => b.onclick = () => { cur = b.textContent.split(' ·')[0]; all = false; setTimeout(draw, 200); });
+document.getElementById('all').onclick = (e) => { e.preventDefault(); all = true; setTimeout(draw, 200); };
+setTimeout(draw, 600);
+</script>

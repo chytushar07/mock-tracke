@@ -123,11 +123,16 @@ export class History {
     return out.map((t, i) => [t, rank(t), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((x) => x[0]);
   }
 
+  static gctLink(id) { return 'https://www.google.com/search?q=' + encodeURIComponent(`"${id}" GMAT Club Tests site:gmatclub.com`); }
   static tidy(rec) {
     const TYPES = [[/^Sentenc|\(SC\)/, 'Sentence Correction', 'Verbal'], [/^Critical|\(CR\)/, 'Critical Reasoning', 'Verbal'], [/^Reading|\(RC\)/, 'Reading Comprehension', 'Verbal'],
       [/^Problem|\(PS\)/, 'Problem Solving', 'Quant'], [/^Data Suf|\(DS\)/, 'Data Sufficiency', 'Data Insights'], [/^(Multi-Source|Table Analysis|Graphics|Two-Part|Graphs and Tables)|\((MSR|TA|GI|TPA|G&T)\)/i, 'Data Insights', 'Data Insights']];
     const SC_TAGS = /^(Modifiers|Parallelism|Idioms\/Diction|Comparisons|Pronouns|Subject Verb Agreement|Verb Tense\/Form|Grammatical\/Rhetorical|Adjectives and Adverbs|Meaning\/Logical Predication|Conjunctions|Clauses|Punctuation)/;
     const votes = {};
+    for (const q of rec.questions || []) { // GMAT Club Tests: the review page is locked once access ends; the question's public forum thread is found by its ID
+      const g = /^gct:([A-Z]\d{2}-\d+)$/.exec(q.fp || '');
+      if (g && (!q.url || /\/gmat-focus-tests\/results-\d+\.html/.test(q.url))) q.url = History.gctLink(g[1]);
+    }
     for (const q of rec.questions || []) {
       if (Array.isArray(q.tags) && q.tags.length && (!q.subtopic || q.tags.includes(q.subtopic))) { // GMAT Club lists tags A→Z: the first is not the main one
         const subs = History.topicTags(q.tags); q.subtopic = subs[0] || null; if (subs.length > 1) q.subtopics = subs;
